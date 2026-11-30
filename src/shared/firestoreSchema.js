@@ -44,6 +44,10 @@ export const groupSubcollections = {
   joinRequests: (groupId) => `groups/${groupId}/joinRequests`,
   posts: (groupId) => `groups/${groupId}/posts`,
   messages: (groupId) => `groups/${groupId}/messages`,
+  schedules: (groupId) => `groups/${groupId}/schedules`,
+  hubAnnouncements: (groupId) => `groups/${groupId}/hubAnnouncements`,
+  hubPermissions: (groupId) => `groups/${groupId}/hubPermissions`,
+  hubAuditLogs: (groupId) => `groups/${groupId}/hubAuditLogs`,
 };
 
 export const conversationSubcollections = {

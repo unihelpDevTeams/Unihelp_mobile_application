@@ -315,6 +315,7 @@ export const leaveGroup = async (group, uid) => {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'groups', group.id, 'members', uid));
   batch.delete(doc(db, 'users', uid, 'groups', group.id));
+  batch.delete(doc(db, 'groups', group.id, 'hubPermissions', uid));
   batch.update(doc(db, 'groups', group.id), {
     memberCount: increment(-1),
     lastActivityAt: serverTimestamp(),
@@ -333,6 +334,9 @@ export const removeGroupMember = async (groupOrId, memberId) => {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'groups', group.id, 'members', memberId));
   batch.delete(doc(db, 'users', memberId, 'groups', group.id));
+  // Keep delegated Hub access in step with membership. The security rule also
+  // requires the member document to be deleted in this same batch for admins.
+  batch.delete(doc(db, 'groups', group.id, 'hubPermissions', memberId));
   batch.update(doc(db, 'groups', group.id), {
     memberCount: increment(-1),
     lastActivityAt: serverTimestamp(),

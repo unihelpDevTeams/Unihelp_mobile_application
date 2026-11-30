@@ -105,6 +105,16 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
     }
 
+    // Hub permissions are deliberately separate from member roles. Only the
+    // group owner can delegate them, so a delegated member can never grant
+    // themselves more access.
+    function groupHubManager(groupId, permission) {
+      return groupMember(groupId) && (groupOwner(groupId) || groupAdmin(groupId) ||
+        (exists(/databases/$(database)/documents/groups/$(groupId)/hubPermissions/$(request.auth.uid)) &&
+          permission in get(/databases/$(database)/documents/groups/$(groupId)/hubPermissions/$(request.auth.uid)).data.permissions)
+      );
+    }
+
     function messageWithinEditWindow(createdAt) {
       return createdAt is timestamp &&
         request.time < createdAt + duration.value(1, 'h');
@@ -849,6 +859,125 @@ service cloud.firestore {
           request.resource.data.requestedAt == request.time;
         allow update: if groupOwner(groupId) || groupAdmin(groupId);
         allow delete: if requesterId == request.auth.uid || groupOwner(groupId) || groupAdmin(groupId);
+      }
+
+      match /hubPermissions/{memberId} {
+        allow read: if groupMember(groupId);
+        allow create, update: if groupOwner(groupId) &&
+          exists(/databases/$(database)/documents/groups/$(groupId)/members/$(memberId)) &&
+          request.resource.data.groupId == groupId &&
+          request.resource.data.memberId == memberId &&
+          request.resource.data.permissions is list &&
+          request.resource.data.permissions.hasOnly(['schedules', 'announcements', 'assignments', 'tables', 'polls', 'attendance']) &&
+          request.resource.data.grantedBy == request.auth.uid;
+        allow delete: if groupOwner(groupId) ||
+          ((groupAdmin(groupId) || memberId == request.auth.uid) &&
+            !existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(memberId)));
+      }
+
+      match /schedules/{scheduleId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupHubManager(groupId, 'schedules') &&
+          request.resource.data.groupId == groupId &&
+          request.resource.data.creatorId == request.auth.uid &&
+          request.resource.data.courseCode is string && request.resource.data.title is string &&
+          request.resource.data.venue is string && request.resource.data.startAt is timestamp &&
+          (request.resource.data.endAt == null ||
+            (request.resource.data.endAt is timestamp && request.resource.data.endAt > request.resource.data.startAt)) &&
+          request.resource.data.classType is string && request.resource.data.description is string &&
+          request.resource.data.reminderMinutes is list && request.resource.data.reminderMinutes.hasOnly([0, 30]) &&
+          request.resource.data.status == 'scheduled';
+        allow update: if groupHubManager(groupId, 'schedules') &&
+          request.resource.data.groupId == groupId && request.resource.data.creatorId == resource.data.creatorId;
+        allow delete: if groupHubManager(groupId, 'schedules');
+      }
+
+      match /hubAnnouncements/{announcementId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupHubManager(groupId, 'announcements') &&
+          request.resource.data.groupId == groupId && request.resource.data.creatorId == request.auth.uid &&
+          request.resource.data.title is string && request.resource.data.description is string &&
+          request.resource.data.category is string && request.resource.data.priority in ['normal', 'important'] && request.resource.data.status == 'published';
+        allow update: if groupHubManager(groupId, 'announcements') &&
+          request.resource.data.groupId == groupId && request.resource.data.creatorId == resource.data.creatorId;
+        allow delete: if groupHubManager(groupId, 'announcements');
+      }
+
+      match /assignments/{assignmentId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupHubManager(groupId, 'assignments') &&
+          request.resource.data.groupId == groupId && request.resource.data.creatorId == request.auth.uid &&
+          request.resource.data.title is string && request.resource.data.description is string && request.resource.data.category is string &&
+          request.resource.data.dueAt is timestamp && request.resource.data.priority in ['low', 'normal', 'high'] &&
+          (!('attachment' in request.resource.data) || request.resource.data.attachment == null ||
+            (request.resource.data.attachment is map && request.resource.data.attachment.url is string && request.resource.data.attachment.key is string));
+        allow update, delete: if groupHubManager(groupId, 'assignments');
+      }
+
+      match /assignmentProgress/{progressId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupMember(groupId) && request.resource.data.groupId == groupId &&
+          request.resource.data.userId == request.auth.uid && request.resource.data.assignmentId is string;
+        allow delete: if groupMember(groupId) && resource.data.userId == request.auth.uid;
+        allow update: if false;
+      }
+
+      match /attendanceSessions/{sessionId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupHubManager(groupId, 'attendance') && request.resource.data.groupId == groupId &&
+          request.resource.data.creatorId == request.auth.uid && request.resource.data.title is string &&
+          request.resource.data.identifierLabel is string && request.resource.data.identifierLabel.size() > 0 &&
+          request.resource.data.identifierLabel.size() <= 40 && request.resource.data.date is timestamp;
+        allow update, delete: if groupHubManager(groupId, 'attendance');
+      }
+
+      match /attendanceRecords/{recordId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupMember(groupId) && request.resource.data.groupId == groupId &&
+          request.resource.data.userId == request.auth.uid && request.resource.data.sessionId is string &&
+          recordId == request.resource.data.sessionId + '_' + request.auth.uid &&
+          request.resource.data.keys().hasOnly(['groupId', 'sessionId', 'userId', 'status', 'checkedInAt']) &&
+          request.resource.data.status == 'present' &&
+          existsAfter(/databases/$(database)/documents/groups/$(groupId)/attendanceIdentifiers/$(recordId));
+        allow update, delete: if false;
+      }
+
+      match /attendanceIdentifiers/{recordId} {
+        allow read: if groupMember(groupId) &&
+          (resource.data.userId == request.auth.uid || groupHubManager(groupId, 'attendance'));
+        allow create: if groupMember(groupId) && request.resource.data.groupId == groupId &&
+          request.resource.data.userId == request.auth.uid && request.resource.data.sessionId is string &&
+          recordId == request.resource.data.sessionId + '_' + request.auth.uid &&
+          request.resource.data.keys().hasOnly(['groupId', 'sessionId', 'userId', 'label', 'value', 'submittedAt']) &&
+          request.resource.data.label is string && request.resource.data.label.size() > 0 &&
+          request.resource.data.label.size() <= 40 && request.resource.data.value is string &&
+          request.resource.data.value.size() > 0 && request.resource.data.value.size() <= 100 &&
+          (('identifierLabel' in get(/databases/$(database)/documents/groups/$(groupId)/attendanceSessions/$(request.resource.data.sessionId)).data &&
+            get(/databases/$(database)/documents/groups/$(groupId)/attendanceSessions/$(request.resource.data.sessionId)).data.identifierLabel == request.resource.data.label) ||
+            (!('identifierLabel' in get(/databases/$(database)/documents/groups/$(groupId)/attendanceSessions/$(request.resource.data.sessionId)).data) && request.resource.data.label == 'Matric number')) &&
+          existsAfter(/databases/$(database)/documents/groups/$(groupId)/attendanceRecords/$(recordId));
+        allow update, delete: if false;
+      }
+
+      match /sharedTables/{tableId} {
+        allow read: if groupMember(groupId);
+        allow create: if groupHubManager(groupId, 'tables') && request.resource.data.groupId == groupId &&
+          request.resource.data.creatorId == request.auth.uid && request.resource.data.title is string &&
+          request.resource.data.firstColumn is string && request.resource.data.secondColumn is string &&
+          request.resource.data.columns is list && request.resource.data.columns.size() >= 2 &&
+          request.resource.data.columns.size() <= 12;
+        allow update, delete: if groupHubManager(groupId, 'tables');
+        match /rows/{rowId} {
+          allow read: if groupMember(groupId);
+          allow create, update, delete: if groupHubManager(groupId, 'tables');
+        }
+      }
+
+      match /hubAuditLogs/{logId} {
+        allow read: if groupOwner(groupId) || groupAdmin(groupId);
+        allow create: if (groupHubManager(groupId, 'schedules') || groupHubManager(groupId, 'announcements')) && request.resource.data.groupId == groupId &&
+          request.resource.data.actorId == request.auth.uid && request.resource.data.action is string;
+        allow update, delete: if false;
       }
 
       match /posts/{postId} {

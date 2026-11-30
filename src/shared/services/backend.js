@@ -406,6 +406,30 @@ export async function uploadStickerMedia(file, { onProgress, rotation = 0 } = {}
   return data.data || data;
 }
 
+// Assignment attachments are intentionally kept separate from chat uploads: the
+// API verifies the caller has the Group Hub assignment permission and stores the
+// object under an assignment-only prefix, which makes retention cleanup safe.
+export async function uploadAssignmentAttachment(file, { groupId, onProgress } = {}) {
+  if (!groupId) throw new Error('Choose a group before adding an attachment.');
+  if (!file?.uri) throw new Error('The selected attachment is unavailable.');
+  const data = await uploadLocalFileMultipart(
+    '/api/uploads/assignment',
+    file.uri,
+    'file',
+    file.mimeType || file.type || 'application/octet-stream',
+    { groupId }
+  );
+  onProgress?.(100);
+  return data;
+}
+
+export async function deleteAssignmentAttachment(key) {
+  if (typeof key !== 'string' || !key.startsWith('unihelp/assignments/') || key.includes('..')) {
+    throw new Error('Invalid assignment attachment key.');
+  }
+  return requestJson('/api/uploads/assignment', { method: 'DELETE', payload: { key } });
+}
+
 export async function shareLocalStickerMedia(sticker) {
   if (!sticker?.uri) throw new Error('The local sticker file is unavailable.');
   const declaredMimeType = String(sticker.mimeType || '');
