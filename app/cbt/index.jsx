@@ -23,9 +23,13 @@ import { PageLoader } from '../../src/shared/components/AILoaders';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { listResourceBookmarks, toggleResourceBookmark } from '../../src/shared/services/resourceBookmarks';
-import { getApiUrl } from '../../src/shared/services/backend';
+import { getApiUrl, postJson } from '../../src/shared/services/backend';
 import { getDownloadRecord, getDownloadRecords, saveCbtPaperForOffline } from '../../src/shared/offline/offlineLearningService';
 import { isPremiumActive } from '../../src/shared/services/premium';
+import { sendGroupMessage, sendDirectMessage } from '../../src/shared/services/community';
+import { createOrOpenFriendConversation, listenFriends } from '../../src/shared/services/friendships';
+import { fetchUserGroups } from '../../services/firestoreSync';
+import CBTResultShareCard, { encodeCbtResultPost } from '../../src/shared/components/CBTResultShareCard';
 
 /* -------------------------------------------------------------------------- */
 /*                                  Constants                                 */
@@ -432,6 +436,10 @@ const makeStyles = (T) =>
     resultName: { fontSize: 14, fontWeight: '700', color: T.indigo, marginBottom: 2 },
     resultScore: { fontSize: 22, fontWeight: '900', color: T.textPrimary },
     resultGrade: { fontSize: 13.5, color: T.textSecondary, marginTop: 4, textAlign: 'center', lineHeight: 19 },
+    resultSharePrompt: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, backgroundColor: T.indigoTint, borderRadius: 14, padding: 12, marginTop: 16, width: '100%' },
+    resultSharePromptText: { flex: 1, color: T.textPrimary, fontSize: 12.5, lineHeight: 18, fontWeight: '700' },
+    resultShareButton: { width: '100%', minHeight: 46, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: T.indigo, marginTop: 14 },
+    resultShareButtonText: { color: T.white, fontSize: 14, fontWeight: '900' },
     statRow: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 22 },
     statTile: { flex: 1, borderRadius: 16, paddingVertical: 12, alignItems: 'center' },
     statValue: { fontSize: 20, fontWeight: '900' },
@@ -656,6 +664,14 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
   const [reviewFilter, setReviewFilter] = useState('all');
   const [submission, setSubmission] = useState(null);
   const [dialog, setDialog] = useState(null);
+  const [shareVisible, setShareVisible] = useState(false);
+  const [shareMode, setShareMode] = useState('targets');
+  const [shareCaption, setShareCaption] = useState('');
+  const [shareStatus, setShareStatus] = useState('');
+  const [shareBusyKey, setShareBusyKey] = useState('');
+  const [shareFriendRows, setShareFriendRows] = useState([]);
+  const [shareGroups, setShareGroups] = useState([]);
+  const [shareLoading, setShareLoading] = useState(false);
   const closeDialog = useCallback(() => setDialog(null), []);
 
   const submittedRef = useRef(false);
@@ -669,6 +685,93 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
   live.current = { stage, showCalc, loadingQuestions, dialog, questions, answers, activeCourse, username, endsAt, totalTimeAllocated };
 
   const displayName = username.trim() || 'Candidate';
+
+  useEffect(() => {
+    if (!shareVisible || shareMode !== 'friends' || !user?.uid) return undefined;
+    return listenFriends(user.uid, (rows) => {
+      setShareFriendRows(rows);
+      setShareLoading(false);
+    }, 80);
+  }, [shareVisible, shareMode, user?.uid]);
+
+  useEffect(() => {
+    if (!shareVisible || shareMode !== 'groups' || !user?.uid) return;
+    let active = true;
+    fetchUserGroups(user.uid)
+      .then((groups) => { if (active) setShareGroups(groups); })
+      .catch(() => { if (active) setShareGroups([]); })
+      .finally(() => { if (active) setShareLoading(false); });
+    return () => { active = false; };
+  }, [shareVisible, shareMode, user?.uid]);
+
+  const openResultShare = () => {
+    setShareCaption('');
+    setShareStatus('');
+    setShareMode('targets');
+    setShareVisible(true);
+  };
+
+  const shareResultToFriend = async (friend) => {
+    if (!friend?.uid || !user?.uid || shareBusyKey) return;
+    setShareBusyKey(friend.uid);
+    try {
+      const conversationId = await createOrOpenFriendConversation({
+        currentUser: user,
+        otherUser: { id: friend.uid, ...friend },
+        currentProfile: profile || {},
+        otherProfile: friend,
+      });
+      await sendDirectMessage({ id: conversationId, memberIds: [user.uid, friend.uid] }, user, profile || {}, {
+        type: 'text',
+        text: shareCaption.trim() || 'CBT practice result',
+        cbtResultCard: shareResultCardData,
+      });
+      setShareStatus(`Result sent to ${friend.name}.`);
+      setShareMode('targets');
+    } catch (error) {
+      setShareStatus(error?.message || 'Could not send this result. Please try again.');
+    } finally {
+      setShareBusyKey('');
+    }
+  };
+
+  const shareResultToGroup = async (group) => {
+    const groupId = group?.groupId || group?.id;
+    if (!groupId || !user?.uid || shareBusyKey) return;
+    setShareBusyKey(groupId);
+    try {
+      await sendGroupMessage(groupId, user, profile || {}, {
+        type: 'text',
+        text: shareCaption.trim() || 'CBT practice result',
+        cbtResultCard: shareResultCardData,
+      });
+      setShareStatus(`Result shared to ${group.name || 'your group'}.`);
+      setShareMode('targets');
+    } catch (error) {
+      setShareStatus(error?.message || 'Could not share to this group. Please try again.');
+    } finally {
+      setShareBusyKey('');
+    }
+  };
+
+  const shareResultToFeed = async () => {
+    if (!user?.uid || shareBusyKey) return;
+    setShareBusyKey('feed');
+    try {
+      await postJson('/api/feed/posts', {
+        type: 'colored',
+        content: encodeCbtResultPost(shareResultCardData),
+        audience: 'friends',
+        backgroundPreset: 'indigo',
+      });
+      setShareStatus('Your CBT result is on your feed.');
+      setShareMode('targets');
+    } catch (error) {
+      setShareStatus(error?.message || 'Could not post this result. Please try again.');
+    } finally {
+      setShareBusyKey('');
+    }
+  };
 
   /* ------------------------------ Data loading ----------------------------- */
 
@@ -799,6 +902,18 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
   const score = stats.correct;
   const percent = pctOf(score, questions.length);
   const isPass = percent >= PASS_MARK;
+  const shareResultCardData = {
+    candidate: displayName,
+    course: activeCourse?.title || activeCourse?.name || 'Practice paper',
+    score,
+    total: questions.length,
+    percentage: percent,
+    correct: stats.correct,
+    incorrect: stats.wrong,
+    skipped: stats.skipped,
+    time: formatClock(timeSpent),
+    note: shareCaption.trim(),
+  };
 
   const reviewList = useMemo(
     () =>
@@ -2057,6 +2172,10 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
               <Text style={s.resultName}>{displayName}</Text>
               <Text style={s.resultScore}>{score} of {questions.length} correct</Text>
               <Text style={s.resultGrade}>{grade}</Text>
+              <View style={s.resultSharePrompt}>
+                <Ionicons name="school-outline" size={19} color={T.indigo} />
+                <Text style={s.resultSharePromptText}>How ready are you for your exam? Practice a paper and find out.</Text>
+              </View>
 
               <View style={s.statRow}>
                 <View style={[s.statTile, { backgroundColor: T.greenTint }]}>
@@ -2088,6 +2207,10 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
                   <Text style={[s.primaryBtnText, { fontSize: 14 }]}>All papers</Text>
                 </TouchableOpacity>
               </View>
+              <TouchableOpacity onPress={openResultShare} style={s.resultShareButton} accessibilityRole="button" accessibilityLabel="Share CBT result">
+                <Ionicons name="share-social-outline" size={18} color={T.white} />
+                <Text style={s.resultShareButtonText}>Share result card</Text>
+              </TouchableOpacity>
               <TouchableOpacity onPress={() => router.navigate('/')} style={{ paddingTop: 16 }} accessibilityRole="button">
                 <Text style={[s.clearText, { color: T.textMuted }]}>Exit to home</Text>
               </TouchableOpacity>
@@ -2164,6 +2287,83 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
             })}
           </ScrollView>
         </ScreenShell>
+        <Modal visible={shareVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => !shareBusyKey && setShareVisible(false)}>
+          <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
+            <Pressable style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={() => !shareBusyKey && setShareVisible(false)} />
+            <View style={{ maxHeight: '86%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: Math.max(insets.bottom, 16) }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                {shareMode !== 'targets' ? (
+                  <Pressable onPress={() => { setShareMode('targets'); setShareStatus(''); }} accessibilityRole="button" accessibilityLabel="Back to share options" style={{ padding: 6 }}>
+                    <Ionicons name="arrow-back" size={21} color={colors.textPrimary} />
+                  </Pressable>
+                ) : <View style={{ width: 33 }} />}
+                <Text style={{ color: colors.textPrimary, fontSize: 17, fontWeight: '900' }}>{shareMode === 'friends' ? 'Send to a friend' : shareMode === 'groups' ? 'Share to a group' : 'Share your result'}</Text>
+                <Pressable onPress={() => setShareVisible(false)} disabled={Boolean(shareBusyKey)} accessibilityRole="button" accessibilityLabel="Close share sheet" style={{ padding: 6 }}>
+                  <Ionicons name="close" size={21} color={colors.textSecondary} />
+                </Pressable>
+              </View>
+
+              <View style={{ marginBottom: 13 }}><CBTResultShareCard result={shareResultCardData} /></View>
+
+              <TextInput
+                value={shareCaption}
+                onChangeText={setShareCaption}
+                placeholder="Add a personal note (optional)"
+                placeholderTextColor={colors.textTertiary}
+                maxLength={140}
+                style={{ minHeight: 44, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: 12, backgroundColor: colors.inputBackground, color: colors.textPrimary, paddingHorizontal: 12, marginBottom: 12 }}
+                accessibilityLabel="Add a personal note to the result card"
+              />
+
+              {shareMode === 'targets' ? (
+                <View style={{ gap: 9 }}>
+                  {[
+                    { key: 'friends', label: 'Send to a friend', icon: 'chatbubble-ellipses-outline' },
+                    { key: 'groups', label: 'Share to a group', icon: 'people-outline' },
+                    { key: 'feed', label: 'Post to feed', icon: 'newspaper-outline' },
+                  ].map((target) => (
+                    <Pressable key={target.key} onPress={() => target.key === 'feed' ? shareResultToFeed() : (setShareLoading(true), setShareStatus(''), setShareMode(target.key))} disabled={Boolean(shareBusyKey)} style={{ minHeight: 48, borderRadius: 12, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: colors.surfaceSecondary, opacity: shareBusyKey ? 0.6 : 1 }} accessibilityRole="button">
+                      <Ionicons name={target.icon} size={19} color={colors.brandText} />
+                      <Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '800', flex: 1 }}>{shareBusyKey === 'feed' && target.key === 'feed' ? 'Posting...' : target.label}</Text>
+                      {target.key !== 'feed' ? <Ionicons name="chevron-forward" size={17} color={colors.textTertiary} /> : null}
+                    </Pressable>
+                  ))}
+                </View>
+              ) : (
+                <ScrollView style={{ maxHeight: 250 }} keyboardShouldPersistTaps="handled">
+                  {shareLoading ? <Text style={{ color: colors.textSecondary, textAlign: 'center', paddingVertical: 20 }}>Loading...</Text> : null}
+                  {!shareLoading && shareMode === 'friends' && shareFriendRows.length === 0 ? <Text style={{ color: colors.textSecondary, textAlign: 'center', paddingVertical: 20 }}>No friends to share with yet.</Text> : null}
+                  {!shareLoading && shareMode === 'groups' && shareGroups.length === 0 ? <Text style={{ color: colors.textSecondary, textAlign: 'center', paddingVertical: 20 }}>You have not joined any groups yet.</Text> : null}
+                  {!shareLoading && shareMode === 'friends' ? shareFriendRows.map((row) => {
+                    const friendId = (row.users || row.memberIds || []).find((id) => id !== user?.uid);
+                    if (!friendId) return null;
+                    const summary = row.profiles?.[friendId] || {};
+                    const friend = { uid: friendId, name: summary.name || summary.displayName || summary.username || 'UniHelp student' };
+                    return (
+                      <Pressable key={friendId} onPress={() => shareResultToFriend(friend)} disabled={Boolean(shareBusyKey)} style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderDefault, gap: 11 }} accessibilityRole="button">
+                        <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandLight }}><Ionicons name="person-outline" size={16} color={colors.brandText} /></View>
+                        <Text style={{ color: colors.textPrimary, fontWeight: '800', flex: 1 }}>{friend.name}</Text>
+                        <Text style={{ color: colors.brandText, fontWeight: '800' }}>{shareBusyKey === friendId ? 'Sending...' : 'Send'}</Text>
+                      </Pressable>
+                    );
+                  }) : null}
+                  {!shareLoading && shareMode === 'groups' ? shareGroups.map((group) => {
+                    const groupId = group.groupId || group.id;
+                    return (
+                      <Pressable key={groupId} onPress={() => shareResultToGroup(group)} disabled={Boolean(shareBusyKey)} style={{ minHeight: 50, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderDefault, gap: 11 }} accessibilityRole="button">
+                        <View style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandLight }}><Ionicons name="people-outline" size={16} color={colors.brandText} /></View>
+                        <Text style={{ color: colors.textPrimary, fontWeight: '800', flex: 1 }}>{group.name || 'Study group'}</Text>
+                        <Text style={{ color: colors.brandText, fontWeight: '800' }}>{shareBusyKey === groupId ? 'Sharing...' : 'Share'}</Text>
+                      </Pressable>
+                    );
+                  }) : null}
+                </ScrollView>
+              )}
+              {shareStatus ? <Text style={{ color: shareStatus.startsWith('Could not') ? T.rose : T.green, fontSize: 12, fontWeight: '700', marginTop: 11 }}>{shareStatus}</Text> : null}
+              <Pressable onPress={() => setShareVisible(false)} disabled={Boolean(shareBusyKey)} style={{ alignItems: 'center', paddingTop: 14 }} accessibilityRole="button"><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Close</Text></Pressable>
+            </View>
+          </View>
+        </Modal>
         {dialogModal}
       </>
     );

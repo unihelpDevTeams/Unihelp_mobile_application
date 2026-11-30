@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import EvosAura from '../../src/shared/components/EvosAura';
 import GroupShareCard from '../../src/shared/components/GroupShareCard';
+import CBTResultShareCard, { decodeCbtResultPost } from '../../src/shared/components/CBTResultShareCard';
 import EmptyState from '../../src/shared/components/EmptyState';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
@@ -317,6 +318,7 @@ const PostCard = React.memo(function PostCard({
   const isColored = item.type === 'colored';
   const pending = Boolean(item.pending);
   const text = String(item.content || '');
+  const cbtResult = decodeCbtResultPost(text);
   const isLong = text.length > 280 || text.split('\n').length > 6;
   const likes = item.likesCount || 0;
   const commentsCount = item.commentsCount || 0;
@@ -397,7 +399,9 @@ const PostCard = React.memo(function PostCard({
         </View>
       ) : null}
 
-      {isColored ? (
+      {cbtResult ? <View style={styles.cardPad}><CBTResultShareCard result={cbtResult} /></View> : null}
+
+      {isColored && !cbtResult ? (
         <View style={[styles.colored, { backgroundColor: PRESET_COLORS[item.backgroundPreset] || PRESET_COLORS.indigo }]}>
           <Text style={styles.coloredText}>{renderFeedText(text, styles.coloredLink, onOpenLink)}</Text>
         </View>

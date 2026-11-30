@@ -114,7 +114,9 @@ import {
 } from '../../src/shared/services/groupHub';
 import { deleteAssignmentAttachment, postJson, uploadAssignmentAttachment, uploadChatAttachment, uploadFeatureMedia } from '../../src/shared/services/backend';
 import { listenFriends } from '../../src/shared/services/friendships';
+import { markGroupMessageNotificationsRead } from '../../services/firestoreSync';
 import { DOCUMENT_MIME_TYPES, prepareChatAttachment } from '../../src/shared/services/chatAttachments';
+import CBTResultShareCard from '../../src/shared/components/CBTResultShareCard';
 import { buildShareUrl, shareContent } from '../../utils/share';
 import {
   BUBBLE_PRESETS,
@@ -661,6 +663,7 @@ const createStyles = (c) => ({
   avatarBadge: { position: 'absolute', right: -3, bottom: -3, width: 14, height: 14, borderRadius: 7, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: c.background },
 
   bubbleColumn: { maxWidth: '78%' },
+  resultBubbleColumn: { width: '88%', maxWidth: 360, flexShrink: 0 },
   pollBubbleColumn: { width: '86%', maxWidth: 520 },
   pendingDim: { opacity: 0.6 },
   bubble: { paddingHorizontal: 14, paddingVertical: 9, shadowColor: c.shadow || '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 1, elevation: 1 },
@@ -668,6 +671,7 @@ const createStyles = (c) => ({
   bubbleTheirs: { backgroundColor: c.surfacePrimary, borderWidth: 1, borderColor: c.borderDefault },
   bubbleMine: { backgroundColor: c.brand },
   bubbleSticker: { backgroundColor: 'transparent', borderWidth: 0, paddingHorizontal: 2, paddingVertical: 2, shadowOpacity: 0, elevation: 0 },
+  resultBubble: { paddingHorizontal: 0, paddingVertical: 0, overflow: 'hidden' },
 
   // Role bubbles (admin / premium): wash + hairline border + soft coloured glow + top sheen.
   bubbleRole: { borderWidth: 1, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 4 },
@@ -681,6 +685,7 @@ const createStyles = (c) => ({
 
   messageBody: { color: c.inkLight, fontSize: 15, lineHeight: 21 },
   messageBodyMine: { color: '#FFFFFF' },
+  resultMessageBody: { paddingHorizontal: 14, paddingTop: 9 },
   messageDeleted: { fontStyle: 'italic', opacity: 0.75 },
   pollCard: { gap: 10, minWidth: 220 },
   pollHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
@@ -1094,6 +1099,7 @@ const MessageRow = React.memo(function MessageRow({
   const failed = status === 'failed';
   const sending = status === 'sending';
   const isSticker = message.type === 'sticker' && !isDeleted;
+  const hasCbtResultCard = Boolean(message.cbtResultCard);
   const lightFooter = mine && !isSticker;
   const senderColor = useMemo(() => colorForName(message.senderName || 'Student'), [message.senderName]);
   const attachments = Array.isArray(message.attachments) ? message.attachments.filter((attachment) => attachment?.url) : [];
@@ -1164,7 +1170,7 @@ const MessageRow = React.memo(function MessageRow({
   const dimColor = lightFooter ? 'rgba(255,255,255,0.75)' : colors.textTertiary;
 
   const footer = (
-    <View style={styles.bubbleFooter}>
+    <View style={[styles.bubbleFooter, hasCbtResultCard && { paddingHorizontal: 14, paddingBottom: 9 }]}>
       {failed ? (
         <Pressable onPress={() => onRetry(message)} hitSlop={8} style={styles.failedRow} accessibilityRole="button" accessibilityLabel="Retry sending message">
           <Ionicons name="alert-circle" size={14} color={colors.danger} />
@@ -1209,7 +1215,7 @@ const MessageRow = React.memo(function MessageRow({
         </Pressable>
       ) : null}
 
-      <Animated.View style={[styles.bubbleColumn, mine && bubbleAppearance?.width === 'wide' && { maxWidth: '90%' }, message.type === 'poll' && styles.pollBubbleColumn, { transform: [{ translateX: swipeX }, { scale: scaleAnim }] }]}>
+      <Animated.View style={[styles.bubbleColumn, hasCbtResultCard && styles.resultBubbleColumn, mine && bubbleAppearance?.width === 'wide' && { maxWidth: '90%' }, message.type === 'poll' && styles.pollBubbleColumn, { transform: [{ translateX: swipeX }, { scale: scaleAnim }] }]}>
         <Pressable
           onLongPress={() => onLongPress(message)}
           onPressIn={() => Animated.spring(scaleAnim, { toValue: 0.98, useNativeDriver: true, speed: 40, bounciness: 4 }).start()}
@@ -1222,6 +1228,7 @@ const MessageRow = React.memo(function MessageRow({
             radii,
             mine && bubbleAppearance?.density === 'compact' && { paddingHorizontal: 10, paddingVertical: 6 },
             isSticker && styles.bubbleSticker,
+            hasCbtResultCard && styles.resultBubble,
             bubbleRole && [
               styles.bubbleRole,
               { borderColor: bubbleRole.border, shadowColor: bubbleRole.glow },
@@ -1276,9 +1283,12 @@ const MessageRow = React.memo(function MessageRow({
           ) : message.type === 'poll' && message.poll ? (
             <PollMessage message={message} mine={mine} uid={uid} styles={styles} colors={colors} voting={votingPollId === message.id} onVote={onVotePoll} onViewVoters={onViewPollVoters} onEdit={onEditPoll} onToggleClosed={onTogglePollClosed} />
           ) : (
+            <>
             <Text style={[styles.messageBody, mine && styles.messageBodyMine, mine && bubbleInk && { color: bubbleInk.text }, mine && { fontSize: bubbleAppearance?.fontSize || DEFAULT_BUBBLE_APPEARANCE.fontSize }]}>
               {message.text ? renderLinkedText(message.text, mine, colors) : '📎 Attachment'}
             </Text>
+            {message.cbtResultCard ? <CBTResultShareCard result={message.cbtResultCard} /> : null}
+            </>
           )}
 
           {!isDeleted && message.type !== 'sticker' && message.type !== 'poll' ? attachments.map((attachment, index) => {
@@ -1702,6 +1712,15 @@ function GroupDetailScreen({ groupId }) {
       unread.forEach((message) => readReceiptAttemptIdsRef.current.delete(message.id));
     });
   }, [groupId, isMember, messages, uid]);
+
+  // Opening a group means its notification-level unread state has been seen.
+  // Individual message receipts above still preserve the detailed read status.
+  useEffect(() => {
+    if (!groupId || !uid || !isMember || activeTab !== 'Chat') return;
+    markGroupMessageNotificationsRead(groupId, uid).catch((error) => {
+      console.warn('Could not clear group message notifications:', error?.message || error);
+    });
+  }, [activeTab, groupId, isMember, uid]);
 
   const reactionPeople = useMemo(() => {
     if (!reactionViewer) return [];
@@ -2880,6 +2899,7 @@ function GroupDetailScreen({ groupId }) {
 
   const renderPostCard = (post) => {
     const attachment = post.attachments?.[0];
+    const cbtResult = post.attachments?.find((item) => item?.type === 'cbt_result')?.result;
     const reacted = post.userReactions?.[uid] === '👍';
     return (
       <View key={post.id} style={styles.postCard}>
@@ -2894,6 +2914,7 @@ function GroupDetailScreen({ groupId }) {
           {post.authorId === uid || isAdmin ? <Pressable style={styles.postManageButton} onPress={() => openPostActions(post)} accessibilityRole="button" accessibilityLabel="Manage post"><Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} /></Pressable> : null}
         </View>
         {post.text ? <Text style={styles.postText}>{post.text}</Text> : null}
+        {cbtResult ? <CBTResultShareCard result={cbtResult} /> : null}
         {post.edited ? <Text style={styles.editedPostLabel}>Edited</Text> : null}
         {attachment?.type === 'image' ? <Image source={{ uri: attachment.url }} style={styles.postImage} resizeMode="cover" /> : null}
         {attachment?.type === 'file' ? (

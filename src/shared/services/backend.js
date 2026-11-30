@@ -119,14 +119,17 @@ const appendFileToFormData = async (formData, fieldName, file) => {
   }
 
   const fileCtor = typeof globalThis !== 'undefined' ? globalThis.File : undefined;
-  const blobCtor = typeof globalThis !== 'undefined' ? globalThis.Blob : undefined;
+  const nativeBlobCtor = typeof globalThis !== 'undefined' ? globalThis.Blob : undefined;
+  // Expo/React Native already exposes the standards-compatible Blob globally.
+  // Avoid importing `expo-blob`: it is not part of this application's SDK.
+  const blobCtor = nativeBlobCtor;
 
   if (fileCtor && file instanceof fileCtor) {
     formData.append(fieldName, file, file.name || `${fieldName}.bin`);
     return;
   }
 
-  if (blobCtor && file instanceof blobCtor) {
+  if ((blobCtor && file instanceof blobCtor) || (nativeBlobCtor && file instanceof nativeBlobCtor)) {
     formData.append(fieldName, file, file.name || `${fieldName}.bin`);
     return;
   }
@@ -161,9 +164,11 @@ const appendFileToFormData = async (formData, fieldName, file) => {
         try {
           const response = await fetch(uri);
           if (!response.ok) {
-            throw new Error(`Unable to fetch media from ${uri}: ${response.status}`);
+            throw new Error(`Unable to fetch media: ${response.status}`);
           }
-          const blobValue = await response.blob();
+          const blobValue = typeof response.blob === 'function'
+            ? await response.blob()
+            : new blobCtor([await response.arrayBuffer()], { type });
           formData.append(fieldName, blobValue, fileName);
           return;
         } catch {
@@ -254,10 +259,10 @@ const uploadAssignmentAttachmentWithFetch = async (file, groupId) => {
   return data;
 };
 
-const stageChatDocument = async (file) => {
+const stageLocalUploadFile = async (file, folder = 'uploads') => {
   const root = FileSystem.cacheDirectory || FileSystem.documentDirectory;
   if (!root) throw new Error('Local file storage is unavailable.');
-  const directory = `${root}chat-uploads/`;
+  const directory = `${root}${folder}/`;
   const directoryInfo = await FileSystem.getInfoAsync(directory);
   if (!directoryInfo.exists) {
     await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
@@ -273,6 +278,8 @@ const stageChatDocument = async (file) => {
   }
   return stagedUri;
 };
+
+const stageChatDocument = (file) => stageLocalUploadFile(file, 'chat-uploads');
 
 export async function uploadFeatureMedia(file, { feature = 'stories', resourceType = 'auto', onProgress } = {}) {
   const normalizedFile = resourceType === 'image' || String(file?.type || file?.mimeType || '').startsWith('image/')
@@ -438,20 +445,26 @@ export async function uploadStickerMedia(file, { onProgress, rotation = 0 } = {}
 export async function uploadAssignmentAttachment(file, { groupId, onProgress } = {}) {
   if (!groupId) throw new Error('Choose a group before adding an attachment.');
   if (!file?.uri) throw new Error('The selected attachment is unavailable.');
-  let data;
+  let stagedUri = null;
   try {
-    data = await uploadLocalFileMultipart(
-      '/api/uploads/assignment', file.uri, 'file',
-      file.mimeType || file.type || 'application/octet-stream', { groupId }
-    );
-  } catch (nativeUploadError) {
-    // Expo's native multipart transport is inconsistent for some content://
-    // URIs. The FormData path is slower but reliably handles those pickers.
-    console.warn('[Assignment upload] Native multipart failed; retrying with FormData.', nativeUploadError?.message || nativeUploadError);
-    data = await uploadAssignmentAttachmentWithFetch(file, groupId);
+    stagedUri = await stageLocalUploadFile(file, 'assignment-uploads');
+    const uploadFile = { ...file, uri: stagedUri };
+
+    let data;
+    try {
+      data = await uploadLocalFileMultipart(
+        '/api/uploads/assignment', uploadFile.uri, 'file',
+        uploadFile.mimeType || uploadFile.type || 'application/octet-stream', { groupId }
+      );
+    } catch (nativeUploadError) {
+      console.warn('[Assignment upload] Native multipart failed; retrying with FormData.', nativeUploadError?.message || nativeUploadError);
+      data = await uploadAssignmentAttachmentWithFetch(uploadFile, groupId);
+    }
+    onProgress?.(100);
+    return data;
+  } finally {
+    if (stagedUri) await FileSystem.deleteAsync(stagedUri, { idempotent: true }).catch(() => {});
   }
-  onProgress?.(100);
-  return data;
 }
 
 export async function deleteAssignmentAttachment(key) {

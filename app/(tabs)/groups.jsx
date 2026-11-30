@@ -20,7 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchGroupRecommendations, fetchUserGroups } from '../../services/firestoreSync';
+import { fetchGroupRecommendations, fetchUserGroups, listenUnreadGroupMessages } from '../../services/firestoreSync';
 import { joinPublicGroup, requestJoinGroup, startConversation, sendDirectMessage } from '../../src/shared/services/community';
 import { listenFriends } from '../../src/shared/services/friendships';
 import { postJson } from '../../src/shared/services/backend';
@@ -73,6 +73,7 @@ const MEMBERSHIP_FILTERS = [
   { key: 'joined', label: 'Joined', icon: 'checkmark-circle-outline' },
   { key: 'available', label: 'Available', icon: 'person-add-outline' },
   { key: 'private', label: 'Private', icon: 'lock-closed-outline' },
+  { key: 'unread', label: 'Unread', icon: 'mail-unread-outline' },
 ];
 
 const SORT_OPTIONS = [
@@ -205,6 +206,7 @@ export default function Groups() {
   const [showFilters, setShowFilters] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [membershipFilter, setMembershipFilter] = useState('all');
+  const [unreadGroupCounts, setUnreadGroupCounts] = useState({});
   const [sortKey, setSortKey] = useState('forYou');
   const [showAllMine, setShowAllMine] = useState(false);
   const joinErrorTimer = useRef(null);
@@ -394,9 +396,10 @@ export default function Groups() {
       groups.map((group) => ({
         group,
         memberCount: getMemberCount(group),
+        unreadCount: Number(unreadGroupCounts[group.id] || 0),
         ...getGroupState(group, user, userGroupsById, joinStates),
       })),
-    [groups, joinStates, user, userGroupsById],
+    [groups, joinStates, unreadGroupCounts, user, userGroupsById],
   );
 
   const membershipCounts = useMemo(
@@ -405,6 +408,7 @@ export default function Groups() {
       joined: entries.filter((e) => e.isJoined).length,
       available: entries.filter((e) => !e.isJoined && !e.isRequested).length,
       private: entries.filter((e) => e.isPrivate).length,
+      unread: entries.filter((e) => e.unreadCount > 0).length,
     }),
     [entries],
   );
@@ -425,7 +429,7 @@ export default function Groups() {
   const filteredEntries = useMemo(() => {
     const compare = sorters[sortKey](user?.uid);
     return entries
-      .filter(({ group, isJoined, isRequested, isPrivate }) => {
+      .filter(({ group, isJoined, isRequested, isPrivate, unreadCount }) => {
         if (searchTerm) {
           const text = normalize(`${groupTitle(group)} ${groupDescription(group)} ${group.category || ''}`);
           if (!text.includes(searchTerm)) return false;
@@ -434,6 +438,7 @@ export default function Groups() {
         if (membershipFilter === 'joined' && !isJoined) return false;
         if (membershipFilter === 'available' && (isJoined || isRequested)) return false;
         if (membershipFilter === 'private' && !isPrivate) return false;
+        if (membershipFilter === 'unread' && unreadCount < 1) return false;
         return true;
       })
       .sort(compare);
@@ -470,6 +475,11 @@ export default function Groups() {
       setShareFriendsLoading(false);
     }, 80);
   }, [shareFriendPickerVisible, uid]);
+
+  useEffect(() => {
+    if (!uid) return undefined;
+    return listenUnreadGroupMessages(uid, ({ byGroupId }) => setUnreadGroupCounts(byGroupId));
+  }, [uid]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1185,7 +1195,7 @@ function GroupAvatar({ group, style, styles, textSize = 20 }) {
 }
 
 function RailCard({ entry, onOpen, onShare, canShare, styles, colors }) {
-  const { group, role, memberCount } = entry;
+  const { group, role, memberCount, unreadCount } = entry;
   const isAdmin = role === 'owner' || role === 'admin';
   const roleLabel = isAdmin ? 'Admin' : 'Member';
   return (
@@ -1203,6 +1213,7 @@ function RailCard({ entry, onOpen, onShare, canShare, styles, colors }) {
             {memberCount > 0 ? `${roleLabel} · ${formatCount(memberCount)} ${memberCount === 1 ? 'member' : 'members'}` : roleLabel}
           </Text>
         </View>
+        {unreadCount > 0 ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.danger || '#EF4444' }} /> : null}
         {isAdmin ? <Ionicons name="shield-checkmark" size={16} color={colors.green} /> : null}
         <Ionicons name="chevron-forward" size={16} color={colors.iconSecondary} />
       </Pressable>
@@ -1222,7 +1233,7 @@ function RailCard({ entry, onOpen, onShare, canShare, styles, colors }) {
 }
 
 function GroupCard({ entry, joining, onOpen, onJoin, onShare, canShare, styles, colors }) {
-  const { group, role, memberCount, isJoined, isRequested, isPrivate, needsApproval } = entry;
+  const { group, role, memberCount, unreadCount, isJoined, isRequested, isPrivate, needsApproval } = entry;
   const title = groupTitle(group);
   const description = groupDescription(group);
   const isAdmin = role === 'owner' || role === 'admin';
@@ -1256,6 +1267,12 @@ function GroupCard({ entry, joining, onOpen, onJoin, onShare, canShare, styles, 
               <View style={[styles.badge, styles.newBadge]}>
                 <Ionicons name="sparkles" size={10} color={colors.brand} />
                 <Text style={[styles.badgeText, { color: colors.brand }]}>New</Text>
+              </View>
+            ) : null}
+            {unreadCount > 0 ? (
+              <View style={[styles.badge, { backgroundColor: colors.redLight || '#FEE2E2' }]}>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.danger || '#EF4444' }} />
+                <Text style={[styles.badgeText, { color: colors.danger || '#EF4444' }]}>{unreadCount > 99 ? '99+' : unreadCount} unread</Text>
               </View>
             ) : null}
           </View>

@@ -16,6 +16,7 @@ import {
   startAfter,
   Timestamp,
   updateDoc,
+  writeBatch,
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../../../firebase/config';
@@ -852,7 +853,17 @@ export async function fetchNotificationsPage({ uid = auth.currentUser?.uid, page
   };
 }
 
-export function listenUnreadGroupMessageCount(uid = auth.currentUser?.uid, callback) {
+const groupIdFromNotification = (notification = {}) => {
+  const directId = notification.groupId || notification.group_id || notification.data?.groupId || notification.data?.group_id;
+  if (directId) return String(directId);
+  const match = String(notification.url || notification.data?.url || '').match(/^\/community\/([^/?#]+)/);
+  return match?.[1] || '';
+};
+
+// Group-message notifications are the durable unread source used by the Groups
+// screen and its tab badge. Keeping the per-group breakdown lets people jump
+// straight to the conversations that still need their attention.
+export function listenUnreadGroupMessages(uid = auth.currentUser?.uid, callback) {
   if (!uid || typeof callback !== 'function') return () => {};
 
   const notificationsRef = collection(db, COLLECTIONS.notifications, uid, 'items');
@@ -861,17 +872,44 @@ export function listenUnreadGroupMessageCount(uid = auth.currentUser?.uid, callb
   return onSnapshot(
     unreadQuery,
     (snapshot) => {
-      const count = snapshot.docs.reduce(
-        (total, notification) => total + (notification.data()?.type === 'group_message' ? 1 : 0),
-        0
-      );
-      callback(count);
+      const byGroupId = {};
+      snapshot.docs.forEach((notification) => {
+        const data = notification.data() || {};
+        if (data.type !== 'group_message') return;
+        const groupId = groupIdFromNotification(data);
+        if (groupId) byGroupId[groupId] = (byGroupId[groupId] || 0) + 1;
+      });
+      callback({ total: Object.values(byGroupId).reduce((sum, count) => sum + count, 0), byGroupId });
     },
     (error) => {
       console.error('Unable to listen for unread group messages', error);
-      callback(0);
+      callback({ total: 0, byGroupId: {} });
     }
   );
+}
+
+export async function markGroupMessageNotificationsRead(groupId, uid = auth.currentUser?.uid) {
+  if (!groupId || !uid) return;
+
+  const notificationsRef = collection(db, COLLECTIONS.notifications, uid, 'items');
+  const snapshot = await getDocs(query(notificationsRef, where('read', '==', false)));
+  const matching = snapshot.docs.filter((notification) => {
+    const data = notification.data() || {};
+    return data.type === 'group_message' && groupIdFromNotification(data) === String(groupId);
+  });
+
+  for (let index = 0; index < matching.length; index += 450) {
+    const batch = writeBatch(db);
+    matching.slice(index, index + 450).forEach((notification) => {
+      batch.update(notification.ref, { read: true, readAt: serverTimestamp() });
+    });
+    await batch.commit();
+  }
+}
+
+export function listenUnreadGroupMessageCount(uid = auth.currentUser?.uid, callback) {
+  if (!uid || typeof callback !== 'function') return () => {};
+  return listenUnreadGroupMessages(uid, ({ total }) => callback(total));
 }
 
 export async function fetchConversations(uid = auth.currentUser?.uid) {

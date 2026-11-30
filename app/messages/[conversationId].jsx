@@ -41,6 +41,7 @@ import VoiceRecorderBar from '../../src/shared/components/VoiceRecorderBar';
 import StickerPicker from '../../src/shared/components/StickerPicker';
 import StickerMessage from '../../src/shared/components/StickerMessage';
 import GroupShareCard from '../../src/shared/components/GroupShareCard';
+import CBTResultShareCard from '../../src/shared/components/CBTResultShareCard';
 import FriendRequestModal from '../../src/shared/components/FriendRequestModal';
 import { fetchConversations, fetchRecord } from '../../services/firestoreSync';
 import {
@@ -389,7 +390,7 @@ function useBubbleLoop(animation, { enabled, reduceMotion, useNativeDriver }) {
 // `styles` stays referentially stable -> React.memo rows actually skip renders.
 const createStyles = (c) => ({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, marginBottom: 8, borderRadius: 20, backgroundColor: c.surfacePrimary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderDefault, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
-  backButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   avatarWrapper: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandLight, alignItems: 'center', justifyContent: 'center' },
   avatar: { width: 44, height: 44, borderRadius: 22 },
   avatarFallback: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandLight, alignItems: 'center', justifyContent: 'center' },
@@ -401,7 +402,7 @@ const createStyles = (c) => ({
   headerStatusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: c.brand },
   headerHint: { color: c.textSecondary, fontSize: 12.5 },
   headerHintActive: { color: c.brand, fontWeight: '700' },
-  headerAction: { width: 38, height: 38, borderRadius: 19, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
+  headerAction: { width: 40, height: 40, borderRadius: 20, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
   headerActionPressed: { opacity: 0.8 },
 
   banner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: c.surfaceSecondary, borderRadius: 12, paddingVertical: 7, marginVertical: 6 },
@@ -413,14 +414,14 @@ const createStyles = (c) => ({
   retryButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: c.brand, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 10 },
   retryButtonText: { color: c.onBrand, fontWeight: '800', fontSize: 13.5 },
   quickStartRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
-  quickChip: { backgroundColor: c.brandLight, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderColor: c.borderDefault },
+  quickChip: { backgroundColor: c.brandLight, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, borderWidth: 1, borderColor: c.borderDefault },
   quickChipText: { color: c.brandDark, fontSize: 13, fontWeight: '700' },
 
   listHeader: { alignItems: 'center', paddingVertical: 14 },
   listHeaderText: { color: c.textTertiary, fontSize: 12 },
 
   dateWrap: { alignItems: 'center', marginVertical: 12 },
-  datePill: { backgroundColor: c.surfaceSecondary, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 5 },
+  datePill: { backgroundColor: c.surfaceSecondary, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 5, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderDefault },
   dateText: { color: c.textSecondary, fontSize: 11.5, fontWeight: '700' },
 
   unreadWrap: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 12, paddingHorizontal: 6 },
@@ -436,23 +437,25 @@ const createStyles = (c) => ({
   rowHighlight: { backgroundColor: c.brandLight },
   rowSelected: { backgroundColor: c.brandLight },
   bubble: { paddingVertical: 9, paddingHorizontal: 13, maxWidth: '82%', borderRadius: 20, shadowColor: c.shadow || '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 1, elevation: 1 },
+  profileShareBubble: { width: '86%', maxWidth: 360, paddingVertical: 0, paddingHorizontal: 0, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderDefault },
+  sharedResultWrap: { width: '88%', maxWidth: 360, flexShrink: 0 },
   bubbleTail: { position: 'absolute', right: 1, bottom: 0, width: 14, height: 14, transform: [{ rotate: '45deg' }], opacity: 0.9 },
   bubbleFold: { position: 'absolute', top: 0, right: 0, width: 18, height: 18, backgroundColor: 'rgba(255,255,255,0.26)', borderBottomLeftRadius: 12 },
-  bubblePressed: { opacity: 0.9 },
+  bubblePressed: { opacity: 0.88 },
   bubbleFailed: { borderWidth: 1, borderColor: c.error },
   pendingDim: { opacity: 0.6 },
   mine: { alignSelf: 'flex-end', backgroundColor: c.brand },
   theirs: { alignSelf: 'flex-start', backgroundColor: c.surfacePrimary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderDefault, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
-  bubbleDeleted: { opacity: 0.75, backgroundColor: c.skeleton, borderWidth: 0 },
+  bubbleDeleted: { opacity: 0.8, backgroundColor: c.skeleton, borderWidth: 0 },
   text: { color: c.textPrimary, lineHeight: 22, fontSize: 15.5 },
   mineText: { color: c.onBrand },
   deletedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   deletedText: { fontSize: 13.5, fontStyle: 'italic', color: c.textSecondary },
-  mineDeletedText: { color: 'rgba(160, 160, 160, 0.85)' },
+  mineDeletedText: { color: c.textSecondary },
   bubbleFooter: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
   outsideFooter: { marginTop: 2, marginBottom: 2, paddingHorizontal: 4 },
-  metaText: { fontSize: 10.5, color: c.textTertiary },
-  mineMeta: { color: 'rgba(160, 160, 160, 0.85)' },
+  metaText: { fontSize: 11, color: c.textTertiary },
+  mineMeta: { color: 'rgba(255,255,255,0.78)' },
   seenText: { fontWeight: '800' },
   failedRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   failedText: { fontSize: 11.5, fontWeight: '700', color: c.error },
@@ -463,13 +466,16 @@ const createStyles = (c) => ({
   attachmentUploadingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' },
   attachmentOverlayText: { fontSize: 12, color: c.textSecondary, fontWeight: '600' },
   attachmentFile: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 190, padding: 10, borderRadius: 12, marginBottom: 5, backgroundColor: c.surfaceSecondary },
+  attachmentFileMine: { backgroundColor: 'rgba(255,255,255,0.18)' },
+  attachmentFileMineDark: { backgroundColor: 'rgba(0,0,0,0.07)' },
   profileShareCard: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 220, maxWidth: 280, padding: 10, borderRadius: 13, backgroundColor: c.surfaceSecondary },
+  profileShareCardResponsive: { width: '100%', minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, backgroundColor: c.surfaceSecondary },
   profileShareAvatar: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandLight },
   profileShareAvatarImage: { width: '100%', height: '100%' },
   profileShareAvatarText: { color: c.brandText, fontSize: 16, fontWeight: '800' },
   profileShareName: { color: c.textPrimary, fontSize: 14, fontWeight: '800' },
   profileShareMeta: { color: c.textSecondary, fontSize: 11, marginTop: 2 },
-  attachmentFileName: { flex: 1, color: c.textsecondary, fontSize: 12, fontWeight: '700' },
+  attachmentFileName: { flex: 1, color: c.textPrimary, fontSize: 12.5, fontWeight: '700' },
 
   replyBlock: { borderLeftWidth: 3, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, marginBottom: 6 },
   replyBlockMine: { backgroundColor: 'rgba(255,255,255,0.18)', borderLeftColor: c.onBrand },
@@ -507,20 +513,21 @@ const createStyles = (c) => ({
   scrollPill: { flexDirection: 'row', gap: 4, paddingHorizontal: 14, backgroundColor: c.brand, borderColor: c.brand },
   scrollPillText: { color: c.onBrand, fontSize: 12.5, fontWeight: '800' },
 
-  toast: { position: 'absolute', top: 10, alignSelf: 'center', backgroundColor: c.textPrimary, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8, maxWidth: '90%' },
+  toast: { position: 'absolute', top: 10, alignSelf: 'center', backgroundColor: c.textPrimary, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8, maxWidth: '90%', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
   toastText: { color: c.surfacePrimary, fontSize: 13, fontWeight: '700' },
 
   composerContainer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderDefault, paddingTop: 10, paddingHorizontal: 10, paddingBottom: Platform.OS === 'ios' ? 24 : 12 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
   recorderExpanded: { flex: 1, minWidth: 0 },
   stickerButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
+  stickerButtonPressed: { opacity: 0.7 },
   inputWrap: { flex: 1 },
   input: { minHeight: 44, maxHeight: 120, backgroundColor: c.inputBackground, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 22, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, color: c.textPrimary, fontSize: 15.5, lineHeight: 20 },
   inputEditing: { borderColor: c.brand },
   counter: { alignSelf: 'flex-end', marginTop: 3, marginRight: 8, fontSize: 11, color: c.textTertiary },
   counterLimit: { color: c.error, fontWeight: '700' },
   button: { backgroundColor: c.brand, borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', shadowColor: c.brand, shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
-  buttonPressed: { opacity: 0.85 },
+  buttonPressed: { opacity: 0.85, transform: [{ scale: 0.95 }] },
   buttonDisabled: { backgroundColor: c.brandGlow, opacity: 0.6 },
 
   composerBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.surfaceSecondary, borderRadius: 16, padding: 10, marginBottom: 8, borderLeftWidth: 4, borderLeftColor: c.brand },
@@ -561,15 +568,15 @@ const createStyles = (c) => ({
   studioTopbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 12 },
   studioEyebrow: { color: c.brand, fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
   studioTitle: { color: c.textPrimary, fontSize: 27, fontWeight: '900', letterSpacing: -0.8, marginTop: 1 },
-  studioClose: { width: 38, height: 38, borderRadius: 19, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
-  studioSave: { minHeight: 38, paddingHorizontal: 13, borderRadius: 19, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center' },
-  studioSaveText: { color: c.onBrand, fontWeight: '900', fontSize: 12 },
+  studioClose: { width: 40, height: 40, borderRadius: 20, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
+  studioSave: { minHeight: 40, minWidth: 56, paddingHorizontal: 14, borderRadius: 20, backgroundColor: c.brand, alignItems: 'center', justifyContent: 'center' },
+  studioSaveText: { color: c.onBrand, fontWeight: '900', fontSize: 12.5 },
   studioScope: { flexDirection: 'row', gap: 8, marginTop: 10 },
   studioScopeOption: { flex: 1, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 13, padding: 10, backgroundColor: c.surfaceSecondary },
   studioScopeOptionSelected: { borderColor: c.brand, backgroundColor: c.brandLight },
   studioScopeTitle: { color: c.textPrimary, fontSize: 11.5, fontWeight: '900' },
   studioScopeText: { color: c.textSecondary, fontSize: 10.5, lineHeight: 14, marginTop: 2 },
-  studioReset: { alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 14 },
+  studioReset: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16 },
   studioResetText: { color: c.textSecondary, fontSize: 12, fontWeight: '800' },
   wallpaperGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
   wallpaperCard: { width: '30%', minWidth: 88, borderRadius: 14, borderWidth: 1, borderColor: c.borderDefault, padding: 5, backgroundColor: c.surfaceSecondary },
@@ -616,7 +623,8 @@ const createStyles = (c) => ({
   sheetReactionBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   sheetReactionBtnActive: { backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.brand },
   sheetReactionEmoji: { fontSize: 24 },
-  sheetOption: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
+  sheetOption: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 14 },
+  sheetOptionPressed: { backgroundColor: c.surfaceSecondary },
   sheetOptionIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: c.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
   sheetOptionIconDanger: { backgroundColor: c.dangerLight },
   sheetOptionText: { fontSize: 15, fontWeight: '700', color: c.textPrimary },
@@ -639,7 +647,7 @@ const createStyles = (c) => ({
   forwardEmptyText: { color: c.textSecondary, fontSize: 13, textAlign: 'center' },
   forwardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderDefault, paddingTop: 12, marginTop: 8 },
   forwardCount: { flex: 1, color: c.textSecondary, fontSize: 12, fontWeight: '700' },
-  forwardSendButton: { minWidth: 112, minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 14, backgroundColor: c.brand, paddingHorizontal: 16 },
+  forwardSendButton: { minWidth: 112, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 14, backgroundColor: c.brand, paddingHorizontal: 16 },
   forwardSendDisabled: { opacity: 0.45 },
   forwardSendText: { color: c.onBrand, fontSize: 13, fontWeight: '800' },
   forwardedLabel: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
@@ -648,7 +656,7 @@ const createStyles = (c) => ({
   selectionBar: { position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 20, backgroundColor: c.surfacePrimary, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: c.borderDefault, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
   selectionTitle: { color: c.textPrimary, fontSize: 13, fontWeight: '800', marginBottom: 8 },
   selectionActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  selectionButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: c.surfaceSecondary, borderRadius: 12, paddingVertical: 9 },
+  selectionButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: c.surfaceSecondary, borderRadius: 12, paddingVertical: 10, minHeight: 40 },
   selectionButtonDanger: { backgroundColor: c.dangerLight },
   selectionButtonDisabled: { opacity: 0.4 },
   selectionButtonText: { fontSize: 12, fontWeight: '800', color: c.textPrimary },
@@ -667,12 +675,12 @@ const createStyles = (c) => ({
   viewerCaption: { position: 'absolute', left: 18, right: 72, bottom: 28, color: '#fff', fontSize: 13, fontWeight: '700' },
   viewerClose: { position: 'absolute', top: Platform.OS === 'ios' ? 56 : 36, right: 18, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
 
-  relationshipCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 18, padding: 14, marginTop: 8, marginBottom: 12 },
+  relationshipCard: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 18, padding: 14, marginTop: 8, marginBottom: 12 },
   relationshipIcon: { width: 38, height: 38, borderRadius: 14, backgroundColor: c.surfacePrimary, alignItems: 'center', justifyContent: 'center' },
-  relationshipCopy: { flex: 1 },
+  relationshipCopy: { flex: 1, minWidth: 160 },
   relationshipTitle: { color: c.textPrimary, fontSize: 14, fontWeight: '800' },
   relationshipText: { color: c.textSecondary, fontSize: 12.5, lineHeight: 18, marginTop: 3 },
-  relationshipButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: c.brand, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  relationshipButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: c.brand, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 40 },
   relationshipButtonMuted: { backgroundColor: c.skeleton },
   relationshipButtonText: { color: c.onBrand, fontSize: 12, fontWeight: '800' },
   relationshipButtonTextMuted: { color: c.textSecondary },
@@ -843,7 +851,7 @@ function PulsingClock({ color }) {
 }
 
 const StatusIcon = React.memo(function StatusIcon({ status, colors, onBubble, inkText, inkMeta }) {
-  const dim = onBubble ? inkMeta || 'rgba(255,255,255,0.7)' : colors.textTertiary;
+  const dim = onBubble ? inkMeta || 'rgba(255,255,255,0.78)' : colors.textTertiary;
   if (status === 'sending') return <PulsingClock color={dim} />;
   if (status === 'read') return <Ionicons name="checkmark-done" size={15} color={onBubble ? inkText || colors.onBrand : colors.brand} />;
   if (status === 'delivered') return <Ionicons name="checkmark-done" size={15} color={dim} />;
@@ -1104,11 +1112,11 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.studioScroll} keyboardShouldPersistTaps="handled">
         <StudioSection title="Where this applies" caption="Appearance is private; the other person never sees it." styles={styles}>
           <View style={styles.studioScope}>
-            <Pressable onPress={() => onScopeChange('global')} style={[styles.studioScopeOption, scope === 'global' && styles.studioScopeOptionSelected]} accessibilityRole="button">
+            <Pressable onPress={() => onScopeChange('global')} style={[styles.studioScopeOption, scope === 'global' && styles.studioScopeOptionSelected]} accessibilityRole="button" accessibilityState={{ selected: scope === 'global' }}>
               <Text style={styles.studioScopeTitle}>All my chats</Text>
               <Text style={styles.studioScopeText}>Synced with your UniHelp profile.</Text>
             </Pressable>
-            <Pressable onPress={() => onScopeChange('conversation')} style={[styles.studioScopeOption, scope === 'conversation' && styles.studioScopeOptionSelected]} accessibilityRole="button">
+            <Pressable onPress={() => onScopeChange('conversation')} style={[styles.studioScopeOption, scope === 'conversation' && styles.studioScopeOptionSelected]} accessibilityRole="button" accessibilityState={{ selected: scope === 'conversation' }}>
               <Text style={styles.studioScopeTitle}>This chat only</Text>
               <Text style={styles.studioScopeText}>Saved locally on this device.</Text>
             </Pressable>
@@ -1142,7 +1150,7 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
             {BUBBLE_PRESETS.map((preset) => {
               const selected = safeAppearance.preset === preset.key;
               return (
-                <Pressable key={preset.key} onPress={() => onChange({ ...safeAppearance, preset: preset.key })} style={[styles.moodCard, selected && styles.moodCardSelected]} accessibilityRole="button" accessibilityLabel={`Use ${preset.label} mood`}>
+                <Pressable key={preset.key} onPress={() => onChange({ ...safeAppearance, preset: preset.key })} style={[styles.moodCard, selected && styles.moodCardSelected]} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={`Use ${preset.label} mood`}>
                   <View style={[styles.moodArtwork, { backgroundColor: preset.gradient ? 'transparent' : preset.color }]}>
                     {preset.gradient ? <LinearGradient colors={preset.gradient} style={StyleSheet.absoluteFill} /> : null}
                     <View style={styles.moodArtworkDot} />
@@ -1185,7 +1193,7 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
         <StudioSection title="Sculpt the silhouette" caption="Designed shapes, not rounded rectangles" styles={styles}>
           <View style={styles.shapeGallery}>
             {BUBBLE_SHAPES.map((item) => (
-              <Pressable key={item.key} onPress={() => onChange({ ...safeAppearance, shape: item.key })} style={[styles.shapeTile, safeAppearance.shape === item.key && styles.shapeTileSelected]} accessibilityRole="button" accessibilityLabel={`Use ${item.label} shape`}>
+              <Pressable key={item.key} onPress={() => onChange({ ...safeAppearance, shape: item.key })} style={[styles.shapeTile, safeAppearance.shape === item.key && styles.shapeTileSelected]} accessibilityRole="button" accessibilityState={{ selected: safeAppearance.shape === item.key }} accessibilityLabel={`Use ${item.label} shape`}>
                 <View style={[styles.shapeMini, item.radii, { backgroundColor: solidPreview }]}>
                   {item.key === 'fold' ? <View style={styles.shapeFold} /> : null}
                   {item.key === 'tail' ? <View style={[styles.shapeTail, { backgroundColor: solidPreview }]} /> : null}
@@ -1200,7 +1208,7 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
         <StudioSection title="Motion lab" caption="A subtle loop applied to your bubbles" styles={styles}>
           <View style={styles.motionGrid}>
             {MOTION_OPTIONS.map(([key, label, icon]) => (
-              <Pressable key={key} onPress={() => onChange({ ...safeAppearance, animation: key })} style={[styles.motionTile, safeAppearance.animation === key && styles.motionTileSelected]} accessibilityRole="button" accessibilityLabel={`Use ${label} animation`}>
+              <Pressable key={key} onPress={() => onChange({ ...safeAppearance, animation: key })} style={[styles.motionTile, safeAppearance.animation === key && styles.motionTileSelected]} accessibilityRole="button" accessibilityState={{ selected: safeAppearance.animation === key }} accessibilityLabel={`Use ${label} animation`}>
                 <Ionicons name={icon} size={19} color={safeAppearance.animation === key ? colors.onBrand : colors.brand} />
                 <Text style={[styles.motionName, safeAppearance.animation === key && styles.motionNameSelected]}>{label}</Text>
               </Pressable>
@@ -1212,7 +1220,7 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
         <StudioSection title="Reading comfort" caption="Tuned for comfortable everyday messaging" styles={styles}>
           <View style={styles.motionGrid}>
             {APPEARANCE_FONT_SIZES.map((size) => (
-              <Pressable key={size} onPress={() => onChange({ ...safeAppearance, fontSize: size })} style={[styles.motionTile, safeAppearance.fontSize === size && styles.motionTileSelected]} accessibilityRole="button">
+              <Pressable key={size} onPress={() => onChange({ ...safeAppearance, fontSize: size })} style={[styles.motionTile, safeAppearance.fontSize === size && styles.motionTileSelected]} accessibilityRole="button" accessibilityState={{ selected: safeAppearance.fontSize === size }}>
                 <Text style={[styles.motionName, safeAppearance.fontSize === size && styles.motionNameSelected]}>
                   {size === 14 ? 'Small type' : size === 17 ? 'Large type' : 'Standard type'}
                 </Text>
@@ -1234,7 +1242,7 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
         <StudioSection title="Chat wallpaper" caption="Creative, lightweight backgrounds only you can see" styles={styles}>
           <View style={styles.wallpaperGrid}>
             {CHAT_BACKGROUNDS.map((wallpaper) => (
-              <Pressable key={wallpaper.key} onPress={() => onChange({ ...safeAppearance, wallpaper: wallpaper.key })} style={[styles.wallpaperCard, safeAppearance.wallpaper === wallpaper.key && styles.wallpaperCardSelected]} accessibilityRole="button" accessibilityLabel={`Use ${wallpaper.label} chat wallpaper`}>
+              <Pressable key={wallpaper.key} onPress={() => onChange({ ...safeAppearance, wallpaper: wallpaper.key })} style={[styles.wallpaperCard, safeAppearance.wallpaper === wallpaper.key && styles.wallpaperCardSelected]} accessibilityRole="button" accessibilityState={{ selected: safeAppearance.wallpaper === wallpaper.key }} accessibilityLabel={`Use ${wallpaper.label} chat wallpaper`}>
                 <ChatBackground appearance={{ wallpaper: wallpaper.key }} colors={colors} isDark={isDark} preview styles={styles} />
                 <Text style={styles.wallpaperName}>{wallpaper.label}</Text>
               </Pressable>
@@ -1252,7 +1260,12 @@ function BubbleStudio({ appearance, scope, saving, onChange, onDraftChange, onSc
 
 function SheetOption({ icon, label, onPress, danger, styles, colors }) {
   return (
-    <Pressable style={styles.sheetOption} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+    <Pressable
+      style={({ pressed }) => [styles.sheetOption, pressed && styles.sheetOptionPressed]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
       <View style={[styles.sheetOptionIcon, danger && styles.sheetOptionIconDanger]}>
         <Ionicons name={icon} size={18} color={danger ? colors.error : colors.textPrimary} />
       </View>
@@ -1291,6 +1304,7 @@ const MessageRow = React.memo(function MessageRow({
   const isSticker = message.type === 'sticker';
   const isProfile = message.type === 'profile';
   const isGroup = message.type === 'group';
+  const isCbtResult = Boolean(message.cbtResultCard);
   const failed = message.status === 'failed';
   const sending = message.status === 'sending';
   const edited = Boolean(message.edited || message.editedAt);
@@ -1400,14 +1414,14 @@ const MessageRow = React.memo(function MessageRow({
     body = (
       <View style={[styles.bubble, mine ? styles.mine : styles.theirs, radius, styles.bubbleDeleted]}>
         <View style={styles.deletedRow}>
-          <Ionicons name="ban-outline" size={14} color={mine ? 'rgba(255,255,255,0.8)' : colors.textSecondary} />
+          <Ionicons name="ban-outline" size={14} color={colors.textSecondary} />
           <Text style={[styles.deletedText, mine && styles.mineDeletedText]}>
             {isVoice ? 'This voice message was deleted' : 'This message was deleted'}
           </Text>
         </View>
         {showFooter ? (
           <View style={[styles.bubbleFooter, { justifyContent: 'flex-end' }]}>
-            <Text style={[styles.metaText, mine && styles.mineMeta]}>{formatTime(message.createdAt)}</Text>
+            <Text style={styles.metaText}>{formatTime(message.createdAt)}</Text>
           </View>
         ) : null}
       </View>
@@ -1451,11 +1465,11 @@ const MessageRow = React.memo(function MessageRow({
           onLongPress={handleLongPress}
           delayLongPress={220}
           disabled={!sharedProfile.uid}
-          style={[styles.bubble, mine ? styles.mine : styles.theirs, radius, sending && styles.pendingDim]}
+          style={[styles.profileShareBubble, mine ? styles.mine : styles.theirs, sending && styles.pendingDim]}
           accessibilityRole="button"
           accessibilityLabel={`View ${sharedName}'s profile`}
         >
-          <View style={styles.profileShareCard}>
+          <View style={styles.profileShareCardResponsive}>
             <View style={styles.profileShareAvatar}>
               {avatar ? <Image source={{ uri: avatar }} style={styles.profileShareAvatarImage} /> : <Text style={styles.profileShareAvatarText}>{sharedName.slice(0, 1).toUpperCase()}</Text>}
             </View>
@@ -1480,6 +1494,18 @@ const MessageRow = React.memo(function MessageRow({
   } else if (message.type === 'group_hub') {
     const shared = message.sharedHubItem || {};
     body = <View>{replyBlock}<Pressable onPress={() => onOpenGroup?.(shared.groupId, shared.itemType, shared.itemId)} disabled={sending || failed} style={[styles.bubble, mine ? styles.mine : styles.theirs, radius, sending && styles.pendingDim]} accessibilityRole="button" accessibilityLabel={`Open shared ${shared.label || 'group item'}`}><View style={styles.profileShareCard}><View style={styles.profileShareAvatar}><Ionicons name="school-outline" size={21} color={colors.brand} /></View><View style={{ flex: 1 }}><Text style={styles.profileShareMeta}>{shared.groupName || 'UniHelp group'} · {shared.label || 'Group item'}</Text><Text style={styles.profileShareName} numberOfLines={2}>{shared.title || 'Open shared item'}</Text>{shared.description ? <Text style={styles.profileShareMeta} numberOfLines={2}>{shared.description}</Text> : null}</View><Ionicons name="arrow-forward-circle-outline" size={21} color={colors.textTertiary} /></View>{footer}</Pressable></View>;
+  } else if (isCbtResult) {
+    body = (
+      <Pressable
+        onLongPress={handleLongPress}
+        delayLongPress={220}
+        style={[styles.sharedResultWrap, { alignSelf: mine ? 'flex-end' : 'flex-start' }, sending && styles.pendingDim]}
+      >
+        {replyBlock}
+        <CBTResultShareCard result={message.cbtResultCard} />
+        {footer ? <View style={styles.outsideFooter}>{footer}</View> : null}
+      </Pressable>
+    );
   } else {
     const attachments = Array.isArray(message.attachments) ? message.attachments : [];
     const hasText = Boolean(textOf(message));
@@ -1544,16 +1570,16 @@ const MessageRow = React.memo(function MessageRow({
             return (
               <Pressable
                 key={`file-${i}`}
-                style={styles.attachmentFile}
+                style={[styles.attachmentFile, mine && (ink ? styles.attachmentFileMineDark : styles.attachmentFileMine)]}
                 onPress={() => (kind === 'video'
                   ? onOpenMedia?.({ uri: att.url, kind: 'video', name: label })
                   : onOpenDocument?.(att))}
                 accessibilityRole="button"
                 accessibilityLabel={kind === 'video' ? `Play ${label}` : `Open ${label}`}>
-                <Ionicons name={kind === 'video' ? 'play-circle-outline' : 'document-text-outline'} size={24} color={mine ? colors.ink: colors.brand} />
+                <Ionicons name={kind === 'video' ? 'play-circle-outline' : 'document-text-outline'} size={24} color={mine ? (ink?.text || colors.onBrand) : colors.brand} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.attachmentFileName, mine && styles.mineText, colors.ink && { color: colors.ink }]} numberOfLines={1}>{label}</Text>
-                  <Text style={[styles.metaText, mine && styles.mineMeta, ink && { color: ink.meta }]}>
+                  <Text style={[styles.attachmentFileName, mine && styles.mineText, mine && ink && { color: ink.text }]} numberOfLines={1}>{label}</Text>
+                  <Text style={[styles.metaText, mine && styles.mineMeta, mine && ink && { color: ink.meta }]}>
                     {att.duration ? `${Math.round(att.duration / 1000)} sec · ` : ''}{sizeLabel}
                   </Text>
                 </View>
@@ -1587,7 +1613,7 @@ const MessageRow = React.memo(function MessageRow({
             selected && styles.rowSelected,
           ]}
         >
-          <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '100%' }}>
+          <View style={[{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '100%' }, isCbtResult && { width: '100%' }]}>
             {message.forwarded ? (
               <View style={[styles.forwardedLabel, { alignSelf: mine ? 'flex-end' : 'flex-start' }]}>
                 <Ionicons name="arrow-redo-outline" size={12} color={colors.textTertiary} />
@@ -1604,8 +1630,9 @@ const MessageRow = React.memo(function MessageRow({
                       key={emoji}
                       onPress={() => onToggleReaction?.(message, emoji)}
                       style={[styles.reactionPill, isActive && styles.reactionPillActive]}
-                      hitSlop={6}
+                      hitSlop={8}
                       accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
                       accessibilityLabel={`${emoji} ${uids.length}`}
                     >
                       <Text style={styles.reactionEmoji}>{emoji}</Text>
@@ -2873,6 +2900,7 @@ function ConversationScreen({ conversationId }) {
   };
 
   const toggleForwardRecipient = (recipientId) => {
+    tap('Light');
     setForwardSelectedIds((selected) => (
       selected.includes(recipientId)
         ? selected.filter((id) => id !== recipientId)
@@ -3510,6 +3538,7 @@ function ConversationScreen({ conversationId }) {
                   }}
                   style={[styles.sheetReactionBtn, active && styles.sheetReactionBtnActive]}
                   accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   accessibilityLabel={`React with ${emoji}`}
                 >
                   <Text style={styles.sheetReactionEmoji}>{emoji}</Text>
@@ -3592,7 +3621,7 @@ function ConversationScreen({ conversationId }) {
             <Ionicons name="refresh" size={16} color={colors.onBrand} />
             <Text style={styles.retryButtonText}>Try again</Text>
           </Pressable>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={8}>
+          <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={12}>
             <Text style={styles.sheetCancelText}>Go back</Text>
           </Pressable>
         </View>
@@ -3619,7 +3648,7 @@ function ConversationScreen({ conversationId }) {
         />
 
         <View style={styles.headerRow}>
-          <Pressable onPress={() => router.back()} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Go back">
+          <Pressable onPress={() => router.back()} style={styles.backButton} hitSlop={6} accessibilityRole="button" accessibilityLabel="Go back">
             <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
           </Pressable>
           <Pressable
@@ -3653,6 +3682,7 @@ function ConversationScreen({ conversationId }) {
             style={({ pressed }) => [styles.headerAction, pressed && styles.headerActionPressed]}
             onPress={showChatOptions}
             disabled={!!roomBusy}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Open chat options"
           >
@@ -3737,6 +3767,7 @@ function ConversationScreen({ conversationId }) {
               <Pressable
                 style={[styles.scrollFab, newBelow > 0 && styles.scrollPill]}
                 onPress={() => {
+                  tap('Light');
                   setNewBelow(0);
                   scrollToBottom(true);
                 }}
@@ -3814,7 +3845,7 @@ function ConversationScreen({ conversationId }) {
                       </Text>
                       <Pressable
                         onPress={() => setPendingAttachments((all) => all.filter((_, itemIndex) => itemIndex !== index))}
-                        hitSlop={8}
+                        hitSlop={10}
                         accessibilityRole="button"
                         accessibilityLabel="Remove attachment"
                       >
@@ -3831,7 +3862,7 @@ function ConversationScreen({ conversationId }) {
                     <Text style={styles.composerBannerLabel}>Editing message</Text>
                     <Text style={styles.composerBannerText} numberOfLines={1}>{editingMessage.text || ''}</Text>
                   </View>
-                  <Pressable style={styles.composerBannerClose} onPress={cancelEditingMessage} accessibilityRole="button" accessibilityLabel="Cancel editing">
+                  <Pressable style={styles.composerBannerClose} onPress={cancelEditingMessage} hitSlop={8} accessibilityRole="button" accessibilityLabel="Cancel editing">
                     <Ionicons name="close" size={16} color={colors.textSecondary} />
                   </Pressable>
                 </View>
@@ -3842,7 +3873,7 @@ function ConversationScreen({ conversationId }) {
                     <Text style={styles.composerBannerLabel}>Replying to {replyTo.senderName || 'Student'}</Text>
                     <Text style={styles.composerBannerText} numberOfLines={1}>{previewOf(replyTo)}</Text>
                   </View>
-                  <Pressable style={styles.composerBannerClose} onPress={() => setReplyTo(null)} accessibilityRole="button" accessibilityLabel="Cancel reply">
+                  <Pressable style={styles.composerBannerClose} onPress={() => setReplyTo(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Cancel reply">
                     <Ionicons name="close" size={16} color={colors.textSecondary} />
                   </Pressable>
                 </View>
@@ -3852,7 +3883,7 @@ function ConversationScreen({ conversationId }) {
               <View style={styles.composer}>
                 {!editingMessage && !voiceBusy ? (
                   <Pressable
-                    style={styles.stickerButton}
+                    style={({ pressed }) => [styles.stickerButton, pressed && styles.stickerButtonPressed]}
                     onPress={() => setAttachmentMenuVisible(true)}
                     disabled={attachmentPreparing}
                     accessibilityRole="button"
@@ -3865,7 +3896,12 @@ function ConversationScreen({ conversationId }) {
                 ) : null}
 
                 {!editingMessage && !voiceBusy ? (
-                  <Pressable style={styles.stickerButton} onPress={() => setStickerPickerVisible(true)} accessibilityRole="button" accessibilityLabel="Open sticker picker">
+                  <Pressable
+                    style={({ pressed }) => [styles.stickerButton, pressed && styles.stickerButtonPressed]}
+                    onPress={() => setStickerPickerVisible(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open sticker picker"
+                  >
                     <Ionicons name="happy-outline" size={22} color={colors.brand} />
                   </Pressable>
                 ) : null}
@@ -4037,6 +4073,7 @@ function ConversationScreen({ conversationId }) {
                 <Pressable
                   onPress={() => !forwardSending && setForwardVisible(false)}
                   disabled={forwardSending}
+                  hitSlop={8}
                   accessibilityRole="button"
                   accessibilityLabel="Close forward picker"
                 >
@@ -4225,7 +4262,7 @@ function ConversationScreen({ conversationId }) {
               {dialogConfig?.subtitle ? <Text style={styles.confirmSubtitle}>{dialogConfig.subtitle}</Text> : null}
 
               <Pressable
-                style={[styles.dialogPrimaryBtn, { backgroundColor: dialogConfig?.primaryStyle === 'danger' ? colors.error : colors.brand }]}
+                style={({ pressed }) => [styles.dialogPrimaryBtn, { backgroundColor: dialogConfig?.primaryStyle === 'danger' ? colors.error : colors.brand }, pressed && { opacity: 0.85 }]}
                 onPress={dialogConfig?.onPrimary}
                 accessibilityRole="button"
               >
