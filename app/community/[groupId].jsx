@@ -26,6 +26,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -99,7 +101,7 @@ import {
   listenGroupTableRows,
   listenGroupTables,
   notifyGroupHubMembers,
-  setAssignmentProgress,
+  setAssignmentProgress as saveAssignmentProgress,
   removeGroupTableColumn,
   updateAttendanceSession,
   updateGroupAssignment,
@@ -1332,6 +1334,7 @@ export default function GroupDetailPage() {
 }
 
 function GroupDetailScreen({ groupId }) {
+  const { hubType: sharedHubType, hubId: sharedHubId } = useLocalSearchParams();
   const router = useRouter();
   const { user, profile, updateProfile } = useAuth();
   const { colors, isDark } = useTheme();
@@ -1390,6 +1393,7 @@ function GroupDetailScreen({ groupId }) {
   const [hubAnnouncements, setHubAnnouncements] = useState([]);
   const [hubAssignments, setHubAssignments] = useState([]);
   const [assignmentProgress, setAssignmentProgress] = useState([]);
+  const [assignmentProgressUpdating, setAssignmentProgressUpdating] = useState({});
   const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [hubTables, setHubTables] = useState([]);
@@ -1464,6 +1468,7 @@ function GroupDetailScreen({ groupId }) {
     const [shareFriendRows, setShareFriendRows] = useState([]);
     const [shareFriendsLoading, setShareFriendsLoading] = useState(false);
     const [sharingFriendId, setSharingFriendId] = useState('');
+    const [hubShareItem, setHubShareItem] = useState(null);
     const [shareFeedVisible, setShareFeedVisible] = useState(false);
     const [shareFeedCaption, setShareFeedCaption] = useState('');
     const [shareFeedAudience, setShareFeedAudience] = useState('friends');
@@ -1516,6 +1521,21 @@ function GroupDetailScreen({ groupId }) {
   const groupPhotoUrl = group?.photoURL || group?.avatarUrl || group?.coverUrl || group?.avatar?.url || group?.avatar?.secure_url || '';
   const isOwnerOrAdmin = computeIsAdmin(group, membership, uid);
   const isMember = Boolean(isOwnerOrAdmin || membership);
+  const sharedHubNoticeRef = useRef('');
+
+  useEffect(() => {
+    if (!sharedHubType || !sharedHubId || !group?.id) return;
+    if (!isMember) {
+      const key = `${sharedHubType}:${sharedHubId}:join`;
+      if (sharedHubNoticeRef.current !== key) {
+        sharedHubNoticeRef.current = key;
+        Alert.alert('Join this group first', 'This shared group item is for members only. Join the group to view it.');
+      }
+      return;
+    }
+    const tabs = { schedule: 'Schedule', announcement: 'Updates', assignment: 'Assignments', attendance: 'Attendance', table: 'Tables' };
+    if (tabs[sharedHubType]) setActiveTab(tabs[sharedHubType]);
+  }, [group?.id, isMember, sharedHubId, sharedHubType]);
   const isAdmin = isOwnerOrAdmin;
   const canInvite = Boolean(isAdmin || (isMember && group?.allowMemberInvites !== false));
   const canSendMessages = Boolean(isAdmin || (isMember && group?.allowMemberMessages !== false));
@@ -2122,7 +2142,7 @@ function GroupDetailScreen({ groupId }) {
   };
 
   const shareGroupToFriend = async (friend) => {
-    if (!canInvite || !friend?.uid || !user || sharingFriendId) return;
+    if ((!canInvite && !hubShareItem) || !friend?.uid || !user || sharingFriendId) return;
     setSharingFriendId(friend.uid);
     try {
       const conversationId = await startConversation(user, {
@@ -2131,12 +2151,12 @@ function GroupDetailScreen({ groupId }) {
         photo: friend.avatar,
         email: friend.email || '',
       }, profile || {});
-      await sendDirectMessage({ id: conversationId, memberIds: [user.uid, friend.uid] }, user, profile || {}, {
-        type: 'group',
-        sharedGroup: { id: groupId, shareTheme },
-      });
+      await sendDirectMessage({ id: conversationId, memberIds: [user.uid, friend.uid] }, user, profile || {}, hubShareItem
+        ? { type: 'group_hub', sharedHubItem: { groupId, itemType: hubShareItem.itemType, itemId: hubShareItem.itemId } }
+        : { type: 'group', sharedGroup: { id: groupId, shareTheme } });
       setShareFriendPickerVisible(false);
-      showToast(`Group invite sent to ${friend.name}`);
+      setHubShareItem(null);
+      showToast(`Shared with ${friend.name}`);
     } catch (error) {
       Alert.alert('Could not share group', error?.message || 'Please try again.');
     } finally {
@@ -2947,6 +2967,57 @@ function GroupDetailScreen({ groupId }) {
     }
   };
 
+  const openHubItemShare = (itemType, item) => {
+    if (!item?.id || !groupId) return;
+    const labels = { schedule: 'Class update', announcement: 'Group update', assignment: 'Assignment', attendance: 'Attendance', table: 'Shared table' };
+    const entry = { itemType, itemId: item.id, label: labels[itemType] || 'Group item', title: item.title || labels[itemType] || 'Group item', description: item.description || item.venue || '' };
+    setHubShareItem(entry);
+    Alert.alert(`Share ${entry.label}`, 'Send a clickable card to a friend or share a protected link outside UniHelp.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Share outside', onPress: () => { const url = buildShareUrl(`/community/${groupId}`, { hubType: entry.itemType, hubId: entry.itemId }); shareContent({ title: entry.title, text: `${entry.label} from ${group?.name || 'a UniHelp group'}. Join the group to view it.`, url }); } },
+      { text: 'Send to friend', onPress: () => { setShareFriendSearch(''); setShareFriendsLoading(true); setShareFriendPickerVisible(true); } },
+    ]);
+  };
+
+
+  const viewAssignmentAttachment = async (attachment) => {
+    if (!attachment?.url) return;
+    if (String(attachment.mimeType || '').startsWith('image/')) {
+      setViewerMedia({ kind: 'image', url: attachment.url, name: attachment.fileName, size: attachment.size });
+      return;
+    }
+    try {
+      const supported = await Linking.canOpenURL(attachment.url);
+      if (!supported) throw new Error('No app is available to view this file.');
+      await Linking.openURL(attachment.url);
+    } catch (error) {
+      Alert.alert('Could not open attachment', error?.message || 'Please try downloading it instead.');
+    }
+  };
+
+  const downloadAssignmentAttachment = async (attachment) => {
+    const sourceUrl = String(attachment?.url || '').trim();
+    if (!sourceUrl) return;
+    try {
+      const safeName = String(attachment.fileName || 'assignment-attachment')
+        .replace(/[^a-zA-Z0-9._-]/g, '_');
+      const destination = `${FileSystem.cacheDirectory}assignment-${Date.now()}-${safeName}`;
+      const result = await FileSystem.downloadAsync(sourceUrl, destination);
+      if (result?.status && result.status >= 400) throw new Error('The attachment could not be downloaded.');
+      const canShare = await Sharing.isAvailableAsync().catch(() => false);
+      if (canShare) {
+        await Sharing.shareAsync(destination, {
+          mimeType: attachment.mimeType || 'application/octet-stream',
+          dialogTitle: 'Download assignment attachment',
+        });
+      } else {
+        await Linking.openURL(destination);
+      }
+    } catch (error) {
+      Alert.alert('Could not download attachment', error?.message || 'Please try again.');
+    }
+  };
+
   const submitHubEditor = async () => {
     if (hubSubmitting || !groupId || !isMember) return;
     if (hubEditor === 'schedule') {
@@ -3127,6 +3198,7 @@ function GroupDetailScreen({ groupId }) {
             <Text style={styles.hubEventTitle} numberOfLines={2}>{item.title || 'Class session'}</Text>
             <Text style={styles.hubEventMeta}>{date ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : hubDateTime(item.startAt)}{item.endAt ? `–${timeLabel(getMillis({ createdAt: item.endAt }))}` : ''}{item.venue ? ` · ${item.venue}` : ''}</Text>
             {item.classType ? <Text style={styles.postTime}>{item.classType}</Text> : null}
+            <Pressable onPress={() => openHubItemShare('schedule', item)} hitSlop={8} accessibilityRole="button"><Text style={styles.hubTextLink}>Share class</Text></Pressable>
             {showActions && canManageSchedules ? <View style={{ flexDirection: 'row', gap: 14, paddingTop: 5 }}><Pressable onPress={() => openHubEditorForEdit('schedule', item)} hitSlop={8} accessibilityRole="button"><Text style={{ color: colors.brand, fontSize: 11, fontWeight: '800' }}>Edit</Text></Pressable>{item.status !== 'cancelled' ? <Pressable onPress={() => confirmScheduleCancellation(item)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Cancel ${item.courseCode || item.title}`}><Text style={{ color: colors.danger, fontSize: 11, fontWeight: '800' }}>Cancel</Text></Pressable> : null}<Pressable onPress={() => confirmHubDelete('schedule', item)} hitSlop={8} accessibilityRole="button"><Text style={{ color: colors.danger, fontSize: 11, fontWeight: '800' }}>Delete</Text></Pressable></View> : null}
           </View>
           {item.status === 'cancelled' ? <Ionicons name="close-circle" size={18} color={colors.danger} /> : <Ionicons name="chevron-forward" size={17} color={colors.textTertiary} />}
@@ -3251,8 +3323,50 @@ function GroupDetailScreen({ groupId }) {
         <View style={styles.hubSectionHeader}><View><Text style={styles.hubHeading}>Assignments</Text><Text style={styles.hubSubtitle}>Deadlines your group can plan around.</Text></View>{canManageAssignments ? <Pressable style={styles.publishButton} onPress={() => openNewHubEditor('assignment')}><Text style={styles.publishText}>＋ Add</Text></Pressable> : null}</View>
         {hubAssignments.length ? hubAssignments.map((item) => {
           const complete = assignmentProgress.some((progress) => progress.assignmentId === item.id && progress.userId === uid);
-          const due = getMillis({ createdAt: item.dueAt });
-          return <View key={item.id} style={styles.hubNoticeCard}><View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}><View style={styles.hubToolIcon}><Ionicons name="clipboard-outline" size={18} color={colors.brand} /></View><View style={{ flex: 1 }}><Text style={styles.hubNoticeTitle}>{item.title}</Text><Text style={styles.postTime}>Due {hubDateTime(item.dueAt)} · {item.priority || 'normal'} priority</Text></View></View>{item.description ? <Text style={styles.hubNoticeBody}>{item.description}</Text> : null}{item.attachment?.url ? <Pressable onPress={() => Linking.openURL(item.attachment.url).catch(() => Alert.alert('Could not open attachment'))} style={styles.linkCard} accessibilityRole="link"><Ionicons name={String(item.attachment.mimeType || '').startsWith('image/') ? 'image-outline' : 'document-text-outline'} size={18} color={colors.brand} /><View style={{ flex: 1 }}><Text style={styles.linkText} numberOfLines={1}>{item.attachment.fileName || 'Open assignment attachment'}</Text><Text style={styles.postTime}>PDF or image attachment</Text></View><Ionicons name="open-outline" size={17} color={colors.brand} /></Pressable> : null}<View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}><Pressable onPress={() => setAssignmentProgress(groupId, item.id, !complete).catch((error) => Alert.alert('Could not update progress', error.message))} style={[styles.mediaFilter, complete && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, complete && styles.mediaFilterTextActive]}>{complete ? 'Completed' : 'Mark complete'}</Text></Pressable>{canManageAssignments ? <><Pressable onPress={() => openHubEditorForEdit('assignment', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('assignment', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}</View></View>;
+          const progressKey = `${item.id}_${uid}`;
+          const progressSaving = Boolean(assignmentProgressUpdating[progressKey]);
+          const dueAtMs = getMillis({ createdAt: item.dueAt });
+          const overdue = !complete && dueAtMs > 0 && dueAtMs < Date.now();
+          return (
+            <View key={item.id} style={[styles.hubNoticeCard, complete && { borderColor: colors.teal }]}>
+              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+                <View style={styles.hubToolIcon}><Ionicons name={complete ? 'checkmark-done-outline' : 'clipboard-outline'} size={19} color={complete ? colors.teal : colors.brand} /></View>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={styles.hubNoticeTitle}>{item.title}</Text>
+                  <Text style={styles.postTime}>{overdue ? 'Overdue' : 'Due'} {hubDateTime(item.dueAt)} · {item.priority || 'normal'} priority</Text>
+                </View>
+                <View style={{ borderWidth: 1, borderColor: complete ? colors.teal : colors.borderDefault, borderRadius: 5, paddingHorizontal: 8, paddingVertical: 4 }}>
+                  <Text style={{ color: complete ? colors.teal : colors.textSecondary, fontSize: 10, fontWeight: '800' }}>{complete ? 'DONE' : overdue ? 'LATE' : 'OPEN'}</Text>
+                </View>
+              </View>
+              {item.description ? <Text style={[styles.hubNoticeBody, { marginTop: 10 }]} numberOfLines={3}>{item.description}</Text> : null}
+              {item.attachment?.url ? <View style={[styles.linkCard, { marginTop: 10 }]}><Pressable onPress={() => viewAssignmentAttachment(item.attachment)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }} accessibilityRole="button" accessibilityLabel={`View ${item.attachment.fileName || 'assignment attachment'}`}><Ionicons name={String(item.attachment.mimeType || '').startsWith('image/') ? 'image-outline' : 'document-text-outline'} size={18} color={colors.brand} /><View style={{ flex: 1 }}><Text style={styles.linkText} numberOfLines={1}>{item.attachment.fileName || 'Assignment attachment'}</Text><Text style={styles.postTime}>Tap to view</Text></View></Pressable><Pressable onPress={() => downloadAssignmentAttachment(item.attachment)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Download ${item.attachment.fileName || 'assignment attachment'}`}><Ionicons name="download-outline" size={21} color={colors.brand} /></Pressable></View> : null}
+              <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+                <Pressable onPress={() => openHubItemShare('assignment', item)} accessibilityRole="button"><Text style={styles.hubTextLink}>Share</Text></Pressable>
+                <Pressable
+                  disabled={progressSaving}
+                  onPress={async () => {
+                    if (assignmentProgressUpdating[progressKey]) return;
+                    setAssignmentProgressUpdating((current) => ({ ...current, [progressKey]: true }));
+                    try {
+                      await saveAssignmentProgress(groupId, item.id, !complete);
+                    } catch (error) {
+                      Alert.alert('Could not update progress', error.message);
+                    } finally {
+                      setAssignmentProgressUpdating((current) => ({ ...current, [progressKey]: false }));
+                    }
+                  }}
+                  style={[styles.mediaFilter, complete && styles.mediaFilterActive, { flexDirection: 'row', alignItems: 'center', gap: 6, opacity: progressSaving ? 0.65 : 1 }]}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: progressSaving }}
+                >
+                  {progressSaving ? <ActivityIndicator size="small" color={complete ? colors.teal : colors.brand} /> : <Ionicons name={complete ? 'arrow-undo-outline' : 'checkmark-circle-outline'} size={16} color={complete ? colors.teal : colors.brand} />}
+                  <Text style={[styles.mediaFilterText, complete && styles.mediaFilterTextActive]}>{progressSaving ? 'Saving...' : complete ? 'Undo completion' : 'Mark complete'}</Text>
+                </Pressable>
+                {canManageAssignments ? <><Pressable onPress={() => openHubEditorForEdit('assignment', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('assignment', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}
+              </View>
+            </View>
+          );
         }) : <View style={styles.hubEmptyPanel}><Ionicons name="clipboard-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No assignments yet</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Assignments created by your group will appear here.</Text></View>}
       </ScrollView>
     );
@@ -3260,13 +3374,13 @@ function GroupDetailScreen({ groupId }) {
     if (activeTab === 'Attendance') return (
       <ScrollView style={styles.tabContent} contentContainerStyle={styles.tabContentInner} showsVerticalScrollIndicator={false}>
         <View style={styles.hubSectionHeader}><View><Text style={styles.hubHeading}>Attendance</Text><Text style={styles.hubSubtitle}>Check in to class sessions and activities.</Text></View>{canManageAttendance ? <Pressable style={styles.publishButton} onPress={() => openNewHubEditor('attendance')}><Text style={styles.publishText}>＋ Session</Text></Pressable> : null}</View>
-        {attendanceSessions.length ? attendanceSessions.map((item) => { const checkedIn = attendanceRecords.some((record) => record.sessionId === item.id && record.userId === uid); const count = attendanceRecords.filter((record) => record.sessionId === item.id).length; return <View key={item.id} style={styles.hubNoticeCard}><Text style={styles.hubNoticeTitle}>{item.title}</Text><Text style={styles.postTime}>{hubDateTime(item.date)} · {count} checked in</Text><View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}><Pressable disabled={checkedIn} onPress={() => checkInToAttendance(groupId, item.id).catch((error) => Alert.alert('Could not check in', error.message))} style={[styles.mediaFilter, checkedIn && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, checkedIn && styles.mediaFilterTextActive]}>{checkedIn ? 'Checked in' : 'Check in'}</Text></Pressable>{canManageAttendance ? <><Pressable onPress={() => openHubEditorForEdit('attendance', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('attendance session', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}</View></View>; }) : <View style={styles.hubEmptyPanel}><Ionicons name="checkbox-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No attendance sessions</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Your admin can create a session when attendance is needed.</Text></View>}
+        {attendanceSessions.length ? attendanceSessions.map((item) => { const checkedIn = attendanceRecords.some((record) => record.sessionId === item.id && record.userId === uid); const count = attendanceRecords.filter((record) => record.sessionId === item.id).length; return <View key={item.id} style={styles.hubNoticeCard}><Text style={styles.hubNoticeTitle}>{item.title}</Text><Text style={styles.postTime}>{hubDateTime(item.date)} · {count} checked in</Text><View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}><Pressable onPress={() => openHubItemShare('attendance', item)}><Text style={styles.hubTextLink}>Share</Text></Pressable><Pressable disabled={checkedIn} onPress={() => checkInToAttendance(groupId, item.id).catch((error) => Alert.alert('Could not check in', error.message))} style={[styles.mediaFilter, checkedIn && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, checkedIn && styles.mediaFilterTextActive]}>{checkedIn ? 'Checked in' : 'Check in'}</Text></Pressable>{canManageAttendance ? <><Pressable onPress={() => openHubEditorForEdit('attendance', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('attendance session', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}</View></View>; }) : <View style={styles.hubEmptyPanel}><Ionicons name="checkbox-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No attendance sessions</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Your admin can create a session when attendance is needed.</Text></View>}
       </ScrollView>
     );
 
     if (activeTab === 'Tables') return (
       <ScrollView style={styles.tabContent} contentContainerStyle={styles.tabContentInner} showsVerticalScrollIndicator={false}>
-        <View style={styles.hubSectionHeader}><View><Text style={styles.hubHeading}>Shared tables</Text><Text style={styles.hubSubtitle}>Keep group information simple and visible.</Text></View>{canManageTables ? <Pressable style={styles.publishButton} onPress={() => openNewHubEditor('table')}><Text style={styles.publishText}>＋ Table</Text></Pressable> : null}</View>
+        <View style={styles.hubSectionHeader}><View><Text style={styles.hubHeading}>Shared tables</Text><Text style={styles.hubSubtitle}>Keep group information simple and visible.</Text></View><View style={{ flexDirection: 'row', gap: 10 }}>{selectedHubTable ? <Pressable onPress={() => openHubItemShare('table', selectedHubTable)}><Text style={styles.hubTextLink}>Share</Text></Pressable> : null}{canManageTables ? <Pressable style={styles.publishButton} onPress={() => openNewHubEditor('table')}><Text style={styles.publishText}>＋ Table</Text></Pressable> : null}</View></View>
         {hubTables.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{hubTables.map((item) => <Pressable key={item.id} onPress={() => setSelectedHubTable(item)} style={[styles.mediaFilter, selectedHubTable?.id === item.id && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, selectedHubTable?.id === item.id && styles.mediaFilterTextActive]}>{item.title}</Text></Pressable>)}</ScrollView> : <View style={styles.hubEmptyPanel}><Ionicons name="grid-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No shared tables</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Create a table for resources, roles, or study plans.</Text></View>}
         {selectedHubTable ? (() => { const columns = selectedHubTable.columns?.length ? selectedHubTable.columns : [selectedHubTable.firstColumn, selectedHubTable.secondColumn].filter(Boolean); return <View style={styles.hubNoticeCard}><View style={styles.hubSectionHeader}><Text style={styles.hubNoticeTitle}>{selectedHubTable.title}</Text>{canManageTables ? <View style={{ flexDirection: 'row', gap: 12 }}><Pressable onPress={() => { setHubEditing(null); setTableRowValues({}); setTableFirstValue(''); setTableSecondValue(''); setHubEditor('tableRow'); }}><Text style={styles.hubTextLink}>Add row</Text></Pressable><Pressable onPress={() => { setHubEditing(null); setHubEditor('tableColumn'); }}><Text style={styles.hubTextLink}>Column</Text></Pressable></View> : null}</View>{canManageTables ? <View style={{ flexDirection: 'row', gap: 13, flexWrap: 'wrap' }}><Pressable onPress={() => openHubEditorForEdit('table', selectedHubTable)}><Text style={styles.hubTextLink}>Edit table</Text></Pressable><Pressable onPress={() => confirmHubDelete('table', selectedHubTable)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete table</Text></Pressable>{columns.length > 2 ? columns.slice(2).map((column) => <Pressable key={column} onPress={() => Alert.alert('Remove column', `Remove “${column}” from this table?`, [{ text: 'Keep', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => removeGroupTableColumn(groupId, selectedHubTable.id, column).catch((error) => Alert.alert('Could not remove column', error.message)) }])}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Remove {column}</Text></Pressable>) : null}</View> : null}<ScrollView horizontal showsHorizontalScrollIndicator={false}><View style={{ minWidth: Math.max(280, columns.length * 135) }}><View style={{ flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.borderDefault, paddingBottom: 8, marginTop: 10 }}>{columns.map((column) => <Text key={column} style={[styles.postTime, { width: 135, fontWeight: '900' }]}>{column}</Text>)}{canManageTables ? <View style={{ width: 85 }} /> : null}</View>{hubTableRows.length ? hubTableRows.map((row) => <View key={row.id} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.borderDefault }}>{columns.map((column, index) => <Text key={column} style={[styles.hubNoticeBody, { width: 135 }]} numberOfLines={2}>{row.values?.[column] || (index === 0 ? row.firstValue : index === 1 ? row.secondValue : '—')}</Text>)}{canManageTables ? <View style={{ width: 85, flexDirection: 'row', gap: 9 }}><Pressable onPress={() => openHubEditorForEdit('tableRow', row)}><Ionicons name="create-outline" size={17} color={colors.brand} /></Pressable><Pressable onPress={() => confirmHubDelete('table row', row)}><Ionicons name="trash-outline" size={17} color={colors.danger} /></Pressable></View> : null}</View>) : <Text style={[styles.hubSubtitle, { textAlign: 'center', paddingTop: 12 }]}>No rows yet.</Text>}</View></ScrollView></View>; })() : null}
       </ScrollView>
@@ -3292,6 +3406,7 @@ function GroupDetailScreen({ groupId }) {
               {item.priority === 'important' ? <Text style={[styles.hubComingSoon, { color: colors.danger }]}>Important</Text> : null}
             </View>
             <Text style={styles.hubNoticeBody}>{item.description}</Text>
+            <Pressable onPress={() => openHubItemShare('announcement', item)}><Text style={styles.hubTextLink}>Share update</Text></Pressable>
             {canManageAnnouncements ? <View style={{ flexDirection: 'row', gap: 14 }}><Pressable onPress={() => openHubEditorForEdit('announcement', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('announcement', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></View> : null}
           </View>
         )) : <EmptyState title="No updates yet" description="Important announcements from your group will appear here." />}

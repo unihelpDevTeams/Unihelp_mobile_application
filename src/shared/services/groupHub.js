@@ -120,8 +120,14 @@ export async function setAssignmentProgress(groupId, assignmentId, completed) {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Sign in to update your progress.');
   const ref = doc(db, 'groups', groupId, 'assignmentProgress', `${assignmentId}_${uid}`);
-  if (!completed) return deleteDoc(ref);
-  return setDoc(ref, { groupId, assignmentId, userId: uid, completedAt: serverTimestamp() });
+  const existing = await getDoc(ref);
+  if (completed) {
+    if (existing.exists()) return;
+    return setDoc(ref, { groupId, assignmentId, userId: uid, completedAt: serverTimestamp() });
+  }
+  if (!existing.exists()) return;
+  if (existing.data().userId !== uid) throw new Error('You can only update your own assignment progress.');
+  return deleteDoc(ref);
 }
 
 export const listenAssignmentProgress = (groupId, callback) => onSnapshot(hubCollection(groupId, 'assignmentProgress'), (snapshot) => callback(mapDocs(snapshot)), () => callback([]));

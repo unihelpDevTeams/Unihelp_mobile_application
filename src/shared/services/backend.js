@@ -183,6 +183,10 @@ const appendFileToFormData = async (formData, fieldName, file) => {
 
 const uploadLocalFileMultipart = async (path, uri, fieldName, mimeType, parameters = {}) => {
   const headers = await buildHeaders({});
+  // FileSystem supplies the multipart boundary. Supplying our JSON default here
+  // makes some Android devices send an unreadable body, leaving multer with no
+  // `file` even though a user selected one.
+  delete headers['Content-Type'];
   const result = await FileSystem.uploadAsync(`${getApiUrl()}${path}`, uri, {
     httpMethod: 'POST',
     uploadType: FileSystem.FileSystemUploadType.MULTIPART,
@@ -225,6 +229,28 @@ const uploadChatAttachmentWithFetch = async (file, { targetType, targetId }) => 
 
   const data = await parseResponse(response);
   if (!response.ok) throw new Error(data.message || data.error || 'Upload failed. Please try again.');
+  return data;
+};
+
+const uploadAssignmentAttachmentWithFetch = async (file, groupId) => {
+  const headers = await buildHeaders({});
+  delete headers['Content-Type'];
+  const formData = new FormData();
+  formData.append('groupId', groupId);
+  await appendFileToFormData(formData, 'file', {
+    uri: file.uri,
+    name: file.name || file.fileName || 'assignment-attachment',
+    type: file.mimeType || file.type || 'application/octet-stream',
+  });
+  let response;
+  try {
+    response = await fetch(`${getApiUrl()}/api/uploads/assignment`, { method: 'POST', headers, body: formData });
+  } catch (error) {
+    console.warn('[Network Error] POST /api/uploads/assignment', error);
+    throw new Error('Network error. Please check your connection and try again.');
+  }
+  const data = await parseResponse(response);
+  if (!response.ok) throw new Error(data.message || data.error || 'Attachment upload failed. Please try again.');
   return data;
 };
 
@@ -412,13 +438,18 @@ export async function uploadStickerMedia(file, { onProgress, rotation = 0 } = {}
 export async function uploadAssignmentAttachment(file, { groupId, onProgress } = {}) {
   if (!groupId) throw new Error('Choose a group before adding an attachment.');
   if (!file?.uri) throw new Error('The selected attachment is unavailable.');
-  const data = await uploadLocalFileMultipart(
-    '/api/uploads/assignment',
-    file.uri,
-    'file',
-    file.mimeType || file.type || 'application/octet-stream',
-    { groupId }
-  );
+  let data;
+  try {
+    data = await uploadLocalFileMultipart(
+      '/api/uploads/assignment', file.uri, 'file',
+      file.mimeType || file.type || 'application/octet-stream', { groupId }
+    );
+  } catch (nativeUploadError) {
+    // Expo's native multipart transport is inconsistent for some content://
+    // URIs. The FormData path is slower but reliably handles those pickers.
+    console.warn('[Assignment upload] Native multipart failed; retrying with FormData.', nativeUploadError?.message || nativeUploadError);
+    data = await uploadAssignmentAttachmentWithFetch(file, groupId);
+  }
   onProgress?.(100);
   return data;
 }

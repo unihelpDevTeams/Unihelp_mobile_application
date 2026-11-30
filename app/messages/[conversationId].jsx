@@ -215,6 +215,7 @@ const previewOf = (message) => {
   if (message.type === 'sticker') return 'Sticker';
   if (message.type === 'profile') return `Shared profile: ${message.sharedProfile?.name || 'UniHelp student'}`;
   if (message.type === 'group') return `Group invite: ${message.sharedGroup?.name || 'UniHelp group'}`;
+  if (message.type === 'group_hub') return `${message.sharedHubItem?.label || 'Group item'}: ${message.sharedHubItem?.title || ''}`;
   const text = textOf(message).trim();
   if (!text) {
     const first = message.attachments?.[0];
@@ -250,6 +251,7 @@ const payloadFromMessage = (message) => {
   if (type === 'sticker') return { ...base, stickerId: message.stickerId };
   if (type === 'profile') return { ...base, sharedProfile: message.sharedProfile };
   if (type === 'group') return { ...base, sharedGroup: message.sharedGroup };
+  if (type === 'group_hub') return { ...base, sharedHubItem: message.sharedHubItem };
   return {
     ...base,
     text: message.text || '',
@@ -1475,6 +1477,9 @@ const MessageRow = React.memo(function MessageRow({
         {footer ? <View style={styles.outsideFooter}>{footer}</View> : null}
       </View>
     );
+  } else if (message.type === 'group_hub') {
+    const shared = message.sharedHubItem || {};
+    body = <View>{replyBlock}<Pressable onPress={() => onOpenGroup?.(shared.groupId, shared.itemType, shared.itemId)} disabled={sending || failed} style={[styles.bubble, mine ? styles.mine : styles.theirs, radius, sending && styles.pendingDim]} accessibilityRole="button" accessibilityLabel={`Open shared ${shared.label || 'group item'}`}><View style={styles.profileShareCard}><View style={styles.profileShareAvatar}><Ionicons name="school-outline" size={21} color={colors.brand} /></View><View style={{ flex: 1 }}><Text style={styles.profileShareMeta}>{shared.groupName || 'UniHelp group'} · {shared.label || 'Group item'}</Text><Text style={styles.profileShareName} numberOfLines={2}>{shared.title || 'Open shared item'}</Text>{shared.description ? <Text style={styles.profileShareMeta} numberOfLines={2}>{shared.description}</Text> : null}</View><Ionicons name="arrow-forward-circle-outline" size={21} color={colors.textTertiary} /></View>{footer}</Pressable></View>;
   } else {
     const attachments = Array.isArray(message.attachments) ? message.attachments : [];
     const hasText = Boolean(textOf(message));
@@ -3066,8 +3071,8 @@ function ConversationScreen({ conversationId }) {
     if (uid) router.navigate(`/view-user-profile/${uid}`);
   }, [router]);
 
-  const openSharedGroup = useCallback((groupId) => {
-    if (groupId) router.navigate(`/community/${groupId}`);
+  const openSharedGroup = useCallback((groupId, hubType, hubId) => {
+    if (groupId) router.navigate({ pathname: `/community/${groupId}`, params: hubType && hubId ? { hubType, hubId } : {} });
   }, [router]);
 
   const handleViewProfile = () => {
