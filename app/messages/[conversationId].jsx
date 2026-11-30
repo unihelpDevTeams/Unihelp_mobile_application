@@ -40,6 +40,7 @@ import BubbleShapeAccents from '../../src/shared/components/BubbleShapeAccents';
 import VoiceRecorderBar from '../../src/shared/components/VoiceRecorderBar';
 import StickerPicker from '../../src/shared/components/StickerPicker';
 import StickerMessage from '../../src/shared/components/StickerMessage';
+import GroupShareCard from '../../src/shared/components/GroupShareCard';
 import FriendRequestModal from '../../src/shared/components/FriendRequestModal';
 import { fetchConversations, fetchRecord } from '../../services/firestoreSync';
 import {
@@ -58,6 +59,7 @@ import {
   blockStudent,
   declineMessageRequest,
   listenIncomingMessageRequests,
+  listenFriends,
   listenRelationship,
   sendFriendRequest,
   unblockStudent,
@@ -211,6 +213,8 @@ const previewOf = (message) => {
   if (message.deleted) return 'Message deleted';
   if (message.type === 'voice') return '🎤 Voice message';
   if (message.type === 'sticker') return 'Sticker';
+  if (message.type === 'profile') return `Shared profile: ${message.sharedProfile?.name || 'UniHelp student'}`;
+  if (message.type === 'group') return `Group invite: ${message.sharedGroup?.name || 'UniHelp group'}`;
   const text = textOf(message).trim();
   if (!text) {
     const first = message.attachments?.[0];
@@ -244,6 +248,8 @@ const payloadFromMessage = (message) => {
     };
   }
   if (type === 'sticker') return { ...base, stickerId: message.stickerId };
+  if (type === 'profile') return { ...base, sharedProfile: message.sharedProfile };
+  if (type === 'group') return { ...base, sharedGroup: message.sharedGroup };
   return {
     ...base,
     text: message.text || '',
@@ -455,6 +461,12 @@ const createStyles = (c) => ({
   attachmentUploadingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' },
   attachmentOverlayText: { fontSize: 12, color: c.textSecondary, fontWeight: '600' },
   attachmentFile: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 190, padding: 10, borderRadius: 12, marginBottom: 5, backgroundColor: c.surfaceSecondary },
+  profileShareCard: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 220, maxWidth: 280, padding: 10, borderRadius: 13, backgroundColor: c.surfaceSecondary },
+  profileShareAvatar: { width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandLight },
+  profileShareAvatarImage: { width: '100%', height: '100%' },
+  profileShareAvatarText: { color: c.brandText, fontSize: 16, fontWeight: '800' },
+  profileShareName: { color: c.textPrimary, fontSize: 14, fontWeight: '800' },
+  profileShareMeta: { color: c.textSecondary, fontSize: 11, marginTop: 2 },
   attachmentFileName: { flex: 1, color: c.textsecondary, fontSize: 12, fontWeight: '700' },
 
   replyBlock: { borderLeftWidth: 3, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10, marginBottom: 6 },
@@ -1267,12 +1279,16 @@ const MessageRow = React.memo(function MessageRow({
   onToggleReaction,
   onOpenMedia,
   onOpenDocument,
+  onOpenProfile,
+  onOpenGroup,
   bubbleAppearance,
   bubbleMotion,
 }) {
   const deleted = !!message.deleted;
   const isVoice = message.type === 'voice';
   const isSticker = message.type === 'sticker';
+  const isProfile = message.type === 'profile';
+  const isGroup = message.type === 'group';
   const failed = message.status === 'failed';
   const sending = message.status === 'sending';
   const edited = Boolean(message.edited || message.editedAt);
@@ -1418,6 +1434,44 @@ const MessageRow = React.memo(function MessageRow({
             bubbleMotion={bubbleMotion}
           />
         </View>
+        {footer ? <View style={styles.outsideFooter}>{footer}</View> : null}
+      </View>
+    );
+  } else if (isProfile) {
+    const sharedProfile = message.sharedProfile || {};
+    const avatar = sharedProfile.avatar || sharedProfile.photoURL || '';
+    const sharedName = sharedProfile.name || 'UniHelp student';
+    body = (
+      <View>
+        {replyBlock}
+        <Pressable
+          onPress={() => sharedProfile.uid && onOpenProfile?.(sharedProfile.uid)}
+          onLongPress={handleLongPress}
+          delayLongPress={220}
+          disabled={!sharedProfile.uid}
+          style={[styles.bubble, mine ? styles.mine : styles.theirs, radius, sending && styles.pendingDim]}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${sharedName}'s profile`}
+        >
+          <View style={styles.profileShareCard}>
+            <View style={styles.profileShareAvatar}>
+              {avatar ? <Image source={{ uri: avatar }} style={styles.profileShareAvatarImage} /> : <Text style={styles.profileShareAvatarText}>{sharedName.slice(0, 1).toUpperCase()}</Text>}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.profileShareName} numberOfLines={1}>{sharedName}</Text>
+              <Text style={styles.profileShareMeta} numberOfLines={1}>{sharedProfile.university || sharedProfile.department || 'View profile'}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={colors.textTertiary} />
+          </View>
+          {footer}
+        </Pressable>
+      </View>
+    );
+  } else if (isGroup) {
+    body = (
+      <View>
+        {replyBlock}
+        <GroupShareCard group={message.sharedGroup} onPress={onOpenGroup} disabled={sending || failed} />
         {footer ? <View style={styles.outsideFooter}>{footer}</View> : null}
       </View>
     );
@@ -1649,6 +1703,10 @@ function ConversationScreen({ conversationId }) {
   const [voiceState, setVoiceState] = useState('idle'); // idle | recording | uploading
   const [pendingAttachments, setPendingAttachments] = useState([]);
   const [attachmentMenuVisible, setAttachmentMenuVisible] = useState(false);
+  const [friendPickerVisible, setFriendPickerVisible] = useState(false);
+  const [friendSearch, setFriendSearch] = useState('');
+  const [friendRows, setFriendRows] = useState([]);
+  const [friendsLoading, setFriendsLoading] = useState(false);
   const [attachmentPreparing, setAttachmentPreparing] = useState(false);
   const [unread, setUnread] = useState(null); // { id, count } -> "N new messages" divider
 
@@ -1750,6 +1808,28 @@ function ConversationScreen({ conversationId }) {
   const otherId = conversation?.memberIds?.find((id) => id !== currentUid);
   const otherUser = conversation?.memberInfo?.[otherId] || {};
   const headerTitle = otherUser.name || 'Chat';
+  const shareableFriends = useMemo(() => friendRows.map((row) => {
+    const friendId = (row.users || row.memberIds || []).find((id) => id !== currentUid);
+    if (!friendId) return null;
+    const summary = row.profiles?.[friendId] || {};
+    return {
+      uid: friendId,
+      name: summary.name || summary.displayName || summary.username || 'UniHelp student',
+      username: summary.username || '',
+      avatar: summary.avatar || summary.photoURL || summary.photo || '',
+      university: summary.university || summary.school || '',
+      department: summary.department || '',
+      level: summary.level || '',
+    };
+  }).filter(Boolean), [friendRows, currentUid]);
+
+  useEffect(() => {
+    if (!friendPickerVisible || !currentUid) return undefined;
+    return listenFriends(currentUid, (rows) => {
+      setFriendRows(rows);
+      setFriendsLoading(false);
+    }, 80);
+  }, [friendPickerVisible, currentUid]);
 
   const areFriends = relationship.state === RELATIONSHIP.FRIENDS;
   const isBlocked = relationship.state === RELATIONSHIP.BLOCKED;
@@ -2592,6 +2672,28 @@ function ConversationScreen({ conversationId }) {
     await deliver(clientId, { type: 'sticker', stickerId: share.id, replyTo: reply }, { ...optimistic, status: 'sent' });
   };
 
+  const sendFriendProfile = async (friend) => {
+    if (!friend?.uid || !conversation || !user || !canChat) return;
+    const clientId = createMessageClientId();
+    const reply = buildReplyPayload(replyTo);
+    const sharedProfile = {
+      uid: friend.uid,
+      name: friend.name,
+      username: friend.username,
+      avatar: friend.avatar,
+      university: friend.university,
+      department: friend.department,
+      level: friend.level,
+    };
+    const optimistic = { ...baseOptimistic(clientId), type: 'profile', sharedProfile, replyTo: reply };
+    setMessages((prev) => reconcileIncomingMessage(prev, optimistic));
+    setReplyTo(null);
+    setFriendPickerVisible(false);
+    setFriendSearch('');
+    scrollToBottom();
+    await deliver(clientId, { type: 'profile', sharedProfile, replyTo: reply }, { ...optimistic, status: 'sent' });
+  };
+
   const retrySendMessage = async (message) => {
     if (!conversation || !user || isBlocked || !message || message.status === 'sending') return;
     const clientId = messageKey(message);
@@ -2960,6 +3062,14 @@ function ConversationScreen({ conversationId }) {
     if (otherId) router.navigate(`/view-user-profile/${otherId}`);
   };
 
+  const openSharedProfile = useCallback((uid) => {
+    if (uid) router.navigate(`/view-user-profile/${uid}`);
+  }, [router]);
+
+  const openSharedGroup = useCallback((groupId) => {
+    if (groupId) router.navigate(`/community/${groupId}`);
+  }, [router]);
+
   const handleViewProfile = () => {
     setShowOptionsSheet(false);
     openOtherProfile();
@@ -3281,12 +3391,14 @@ function ConversationScreen({ conversationId }) {
           onToggleReaction={toggleReaction}
           onOpenMedia={setMediaPreview}
           onOpenDocument={requestDocumentOpen}
+          onOpenProfile={openSharedProfile}
+          onOpenGroup={openSharedGroup}
           bubbleAppearance={bubbleAppearance}
           bubbleMotion={bubbleMotion}
         />
       );
     },
-    [styles, colors, currentUid, highlightId, multiSelectMode, selectedSet, openSheet, startReply, handleRetry, jumpToMessage, toggleMessageSelection, toggleReaction, requestDocumentOpen, bubbleAppearance, bubbleMotion]
+    [styles, colors, currentUid, highlightId, multiSelectMode, selectedSet, openSheet, startReply, handleRetry, jumpToMessage, toggleMessageSelection, toggleReaction, requestDocumentOpen, openSharedProfile, openSharedGroup, bubbleAppearance, bubbleMotion]
   );
 
   /* ------------------------------- Renderers ------------------------------ */
@@ -3812,6 +3924,45 @@ function ConversationScreen({ conversationId }) {
               <SheetOption styles={styles} colors={colors} icon="images-outline" label="Photos and videos" onPress={() => pickPhotos(false)} />
               <SheetOption styles={styles} colors={colors} icon="camera-outline" label="Camera" onPress={() => pickPhotos(true)} />
               <SheetOption styles={styles} colors={colors} icon="document-attach-outline" label="Document" onPress={pickDocument} />
+              <SheetOption styles={styles} colors={colors} icon="person-circle-outline" label="Share a friend's profile" onPress={() => { setAttachmentMenuVisible(false); setFriendSearch(''); setFriendsLoading(true); setFriendPickerVisible(true); }} />
+            </View>
+          </View>
+        </Modal>
+
+        <Modal visible={friendPickerVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setFriendPickerVisible(false)}>
+          <View style={styles.modalOverlay}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setFriendPickerVisible(false)} />
+            <View style={[styles.sheet, styles.forwardSheet]}>
+              <View style={styles.sheetHandle} />
+              <Text style={[styles.sheetTitle, { textAlign: 'left' }]}>Share a friend&apos;s profile</Text>
+              <View style={styles.forwardSearchWrap}>
+                <Ionicons name="search-outline" size={18} color={colors.textTertiary} />
+                <TextInput value={friendSearch} onChangeText={setFriendSearch} placeholder="Search friends" placeholderTextColor={colors.placeholder} style={styles.forwardSearchInput} accessibilityLabel="Search friends to share" />
+              </View>
+              <FlatList
+                style={styles.forwardList}
+                data={shareableFriends.filter((friend) => friend.name.toLowerCase().includes(friendSearch.trim().toLowerCase()) || friend.username.toLowerCase().includes(friendSearch.trim().toLowerCase()))}
+                keyExtractor={(item) => item.uid}
+                keyboardShouldPersistTaps="handled"
+                ListEmptyComponent={(
+                  <View style={styles.forwardEmpty}>
+                    {friendsLoading ? <ActivityIndicator size="small" color={colors.brand} /> : <Text style={styles.forwardEmptyText}>{friendSearch ? 'No friends match that search.' : 'No friends to share yet.'}</Text>}
+                  </View>
+                )}
+                renderItem={({ item }) => (
+                  <Pressable style={styles.forwardRecipient} onPress={() => sendFriendProfile(item)} accessibilityRole="button" accessibilityLabel={`Share ${item.name}'s profile`}>
+                    <View style={styles.forwardAvatar}>
+                      {item.avatar ? <Image source={{ uri: item.avatar }} style={styles.forwardAvatarImage} /> : <Text style={styles.forwardAvatarText}>{item.name.slice(0, 1).toUpperCase()}</Text>}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.forwardRecipientName} numberOfLines={1}>{item.name}</Text>
+                      <Text style={styles.profileShareMeta} numberOfLines={1}>{item.university || item.department || item.username || 'Friend'}</Text>
+                    </View>
+                    <Ionicons name="paper-plane-outline" size={17} color={colors.brand} />
+                  </Pressable>
+                )}
+              />
+              <Pressable style={styles.sheetCancel} onPress={() => setFriendPickerVisible(false)} accessibilityRole="button"><Text style={styles.sheetCancelText}>Cancel</Text></Pressable>
             </View>
           </View>
         </Modal>

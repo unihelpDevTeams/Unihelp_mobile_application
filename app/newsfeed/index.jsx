@@ -25,6 +25,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import EvosAura from '../../src/shared/components/EvosAura';
+import GroupShareCard from '../../src/shared/components/GroupShareCard';
 import EmptyState from '../../src/shared/components/EmptyState';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
@@ -63,7 +64,7 @@ const AUDIENCES = [
 ];
 const AUDIENCE_ICON = Object.fromEntries(AUDIENCES.map((a) => [a.value, a.icon]));
 
-const TYPE_FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Photos'], ['colored', 'Backgrounds']];
+const TYPE_FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Photos'], ['colored', 'Backgrounds'], ['group', 'Groups']];
 const SORT_FILTERS = [['smart', 'For you'], ['latest', 'Latest'], ['oldest', 'Oldest first'], ['popular', 'Popular']];
 const TIME_FILTERS = [['all', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month']];
 const labelOf = (list, value) => list.find(([v]) => v === value)?.[1] || value;
@@ -304,7 +305,7 @@ function PostImage({ uri, onPress, burst, styles }) {
 }
 
 const PostCard = React.memo(function PostCard({
-  item, liked, styles, colors, onOpenProfile, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
+  item, liked, styles, colors, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
 }) {
   const tags = useMemo(() => getPostHashtags(item), [item]);
   const [expanded, setExpanded] = useState(false);
@@ -400,6 +401,10 @@ const PostCard = React.memo(function PostCard({
         <View style={[styles.colored, { backgroundColor: PRESET_COLORS[item.backgroundPreset] || PRESET_COLORS.indigo }]}>
           <Text style={styles.coloredText}>{renderFeedText(text, styles.coloredLink, onOpenLink)}</Text>
         </View>
+      ) : null}
+
+      {item.type === 'group' && item.sharedGroup ? (
+        <View style={styles.cardPad}><GroupShareCard group={item.sharedGroup} onPress={onOpenGroup} disabled={pending} /></View>
       ) : null}
 
       {item.type === 'image' && item.imageUrl ? (
@@ -1435,6 +1440,10 @@ export default function NewsFeedPage() {
     }
   }, []);
 
+  const openGroupShare = useCallback((groupId) => {
+    if (groupId) router.push(`/community/${groupId}`);
+  }, [router]);
+
   useEffect(() => {
     const targetUid = profilePreview?.authorId;
     if (!targetUid || !user?.uid || targetUid === user.uid) {
@@ -1857,6 +1866,7 @@ export default function NewsFeedPage() {
         styles={styles}
         colors={colors}
         onOpenProfile={openProfilePreview}
+        onOpenGroup={openGroupShare}
         onMenu={setManagePost}
         onLike={toggleLike}
         onComment={openComments}
@@ -1866,7 +1876,7 @@ export default function NewsFeedPage() {
         onOpenLink={openFeedLink}
       />
     );
-  }, [likedPostIds, styles, colors, router, handleAddFriend, handleRequestResponse, openProfilePreview, toggleLike, openComments, sharePost, handleTagPress, openFeedLink]);
+  }, [likedPostIds, styles, colors, router, handleAddFriend, handleRequestResponse, openProfilePreview, openGroupShare, toggleLike, openComments, sharePost, handleTagPress, openFeedLink]);
 
   // Bottom of the list: spinner while loading, a clear button when there is
   // more, a retry message on failure, and a quiet "all caught up" ending.

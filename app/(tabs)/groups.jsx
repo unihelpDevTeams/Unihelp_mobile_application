@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  FlatList,
+  KeyboardAvoidingView,
   LayoutAnimation,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,11 +18,15 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchGroupRecommendations, fetchUserGroups } from '../../services/firestoreSync';
-import { joinPublicGroup, requestJoinGroup } from '../../src/shared/services/community';
+import { joinPublicGroup, requestJoinGroup, startConversation, sendDirectMessage } from '../../src/shared/services/community';
+import { listenFriends } from '../../src/shared/services/friendships';
+import { postJson } from '../../src/shared/services/backend';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import EmptyState from '../../src/shared/components/EmptyState';
+import GroupShareCard, { GROUP_SHARE_THEMES } from '../../src/shared/components/GroupShareCard';
 import { shadows } from '../../src/shared/theme';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
@@ -182,6 +189,18 @@ export default function Groups() {
   const [joinStates, setJoinStates] = useState({});
   const [joinError, setJoinError] = useState('');
   const [shareMessage, setShareMessage] = useState('');
+  const [shareEntry, setShareEntry] = useState(null);
+  const [shareSheetVisible, setShareSheetVisible] = useState(false);
+  const [shareTheme, setShareTheme] = useState('campus');
+  const [shareFriendPickerVisible, setShareFriendPickerVisible] = useState(false);
+  const [shareFriendSearch, setShareFriendSearch] = useState('');
+  const [shareFriendRows, setShareFriendRows] = useState([]);
+  const [shareFriendsLoading, setShareFriendsLoading] = useState(false);
+  const [sharingFriendId, setSharingFriendId] = useState('');
+  const [shareFeedVisible, setShareFeedVisible] = useState(false);
+  const [shareFeedCaption, setShareFeedCaption] = useState('');
+  const [shareFeedAudience, setShareFeedAudience] = useState('friends');
+  const [shareFeedSubmitting, setShareFeedSubmitting] = useState(false);
   const [query, setQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -191,6 +210,33 @@ export default function Groups() {
   const joinErrorTimer = useRef(null);
   const shareTimer = useRef(null);
   const hasLoadedRef = useRef(false);
+  const uid = user?.uid;
+
+  const shareableFriends = useMemo(() => shareFriendRows.map((row) => {
+    const friendId = (row.users || row.memberIds || []).find((id) => id !== uid);
+    if (!friendId) return null;
+    const summary = row.profiles?.[friendId] || {};
+    return {
+      uid: friendId,
+      name: summary.name || summary.displayName || summary.username || 'UniHelp student',
+      username: summary.username || '',
+      avatar: summary.avatar || summary.photoURL || summary.photo || '',
+      university: summary.university || summary.school || '',
+    };
+  }).filter(Boolean), [shareFriendRows, uid]);
+
+  const selectedGroup = shareEntry?.group || null;
+  const shareCardGroup = useMemo(() => selectedGroup ? ({
+    id: selectedGroup.id,
+    name: groupTitle(selectedGroup),
+    description: groupDescription(selectedGroup),
+    category: selectedGroup.category || 'Study group',
+    privacy: selectedGroup.privacy || 'public',
+    memberCount: getMemberCount(selectedGroup),
+    avatarUrl: pickImage(selectedGroup),
+    coverUrl: selectedGroup.coverUrl || '',
+    shareTheme,
+  }) : null, [selectedGroup, shareTheme]);
 
   const styles = useThemeStyles((c, s, r) => ({
     container: { gap: s.lg, paddingBottom: 120 },
@@ -417,7 +463,13 @@ export default function Groups() {
     [],
   );
 
-  const uid = user?.uid;
+  useEffect(() => {
+    if (!shareFriendPickerVisible || !uid) return undefined;
+    return listenFriends(uid, (rows) => {
+      setShareFriendRows(rows);
+      setShareFriendsLoading(false);
+    }, 80);
+  }, [shareFriendPickerVisible, uid]);
 
   useFocusEffect(
     useCallback(() => {
@@ -505,27 +557,101 @@ export default function Groups() {
     }
   };
 
-  const handleShare = async (group) => {
+  const canInviteGroup = (entry) => Boolean(
+    entry?.isJoined && (
+      ['owner', 'admin'].includes(entry.role) ||
+      entry.group?.allowMemberInvites !== false
+    )
+  );
+
+  const handleShare = (entry) => {
+    if (!canInviteGroup(entry)) return;
+    setShareEntry(entry);
+    setShareTheme('campus');
+    setShareSheetVisible(true);
+  };
+
+  const closeShareFlow = () => {
+    setShareSheetVisible(false);
+    setShareFriendPickerVisible(false);
+    setShareFeedVisible(false);
+    setShareEntry(null);
+  };
+
+  const shareGroupExternally = async () => {
+    if (!selectedGroup) return;
     try {
-      const requiresApproval = group?.privacy === 'private' && group?.requireApproval !== false;
+      const requiresApproval = selectedGroup.privacy === 'private' && selectedGroup.requireApproval !== false;
       const result = await shareContent({
-        title: groupTitle(group),
+        title: groupTitle(selectedGroup),
         text: requiresApproval
-          ? `Request to join ${groupTitle(group)} on UniHelp.`
-          : `Join ${groupTitle(group)} on UniHelp.`,
-        url: buildShareUrl(`/community/${group.id}`),
+          ? `Request to join ${groupTitle(selectedGroup)} on UniHelp.`
+          : `Join ${groupTitle(selectedGroup)} on UniHelp.`,
+        url: buildShareUrl(`/community/${selectedGroup.id}`),
       });
       if (result === 'dismissed' || result === 'cancelled') return;
       haptic.light();
-      showTimedMessage(
-        setShareMessage,
-        shareTimer,
-        result === 'shared' ? 'Group link ready to share.' : 'Group link copied to clipboard.',
-        SHARE_MESSAGE_AUTO_DISMISS_MS,
-      );
+      closeShareFlow();
+      showTimedMessage(setShareMessage, shareTimer, result === 'shared' ? 'Group invite ready to share.' : 'Group invite copied.', SHARE_MESSAGE_AUTO_DISMISS_MS);
     } catch (_shareError) {
       showTimedMessage(setJoinError, joinErrorTimer, 'Could not share this group. Try again.', JOIN_ERROR_AUTO_DISMISS_MS);
     }
+  };
+
+  const openGroupShareChat = () => {
+    if (!selectedGroup || !shareEntry || !canInviteGroup(shareEntry)) return;
+    setShareSheetVisible(false);
+    setShareFriendSearch('');
+    setShareFriendsLoading(true);
+    setShareFriendPickerVisible(true);
+  };
+
+  const shareGroupToFriend = async (friend) => {
+    if (!selectedGroup || !shareEntry || !canInviteGroup(shareEntry) || !friend?.uid || !user || sharingFriendId) return;
+    setSharingFriendId(friend.uid);
+    try {
+      const conversationId = await startConversation(user, { id: friend.uid, username: friend.name, photo: friend.avatar }, profile || {});
+      await sendDirectMessage({ id: conversationId, memberIds: [user.uid, friend.uid] }, user, profile || {}, {
+        type: 'group',
+        sharedGroup: { id: selectedGroup.id, shareTheme },
+      });
+      setShareFriendPickerVisible(false);
+      setShareEntry(null);
+      showTimedMessage(setShareMessage, shareTimer, `Invite sent to ${friend.name}.`, SHARE_MESSAGE_AUTO_DISMISS_MS);
+    } catch (error) {
+      showTimedMessage(setJoinError, joinErrorTimer, error?.message || 'Could not send this invite.', JOIN_ERROR_AUTO_DISMISS_MS);
+    } finally {
+      setSharingFriendId('');
+    }
+  };
+
+  const shareGroupToFeed = async () => {
+    if (!selectedGroup || !shareEntry || !canInviteGroup(shareEntry) || shareFeedSubmitting) return;
+    setShareFeedSubmitting(true);
+    try {
+      await postJson('/api/feed/posts', {
+        type: 'group',
+        content: shareFeedCaption.trim(),
+        audience: shareFeedAudience,
+        sharedGroup: { id: selectedGroup.id, shareTheme },
+      });
+      setShareFeedVisible(false);
+      setShareEntry(null);
+      setShareFeedCaption('');
+      showTimedMessage(setShareMessage, shareTimer, 'Group shared to your feed.', SHARE_MESSAGE_AUTO_DISMISS_MS);
+      router.push('/newsfeed');
+    } catch (error) {
+      showTimedMessage(setJoinError, joinErrorTimer, error?.message || 'Could not share this group.', JOIN_ERROR_AUTO_DISMISS_MS);
+    } finally {
+      setShareFeedSubmitting(false);
+    }
+  };
+
+  const copyGroupInvite = async () => {
+    if (!selectedGroup) return;
+    await Clipboard.setStringAsync(buildShareUrl(`/community/${selectedGroup.id}`));
+    closeShareFlow();
+    showTimedMessage(setShareMessage, shareTimer, 'Group invite copied.', SHARE_MESSAGE_AUTO_DISMISS_MS);
   };
 
   const handleRetry = () => {
@@ -751,7 +877,7 @@ export default function Groups() {
                       </View>
                       <View style={styles.rail}>
                         {visibleMyGroups.map((entry) => (
-                          <RailCard key={entry.group.id} entry={entry} onOpen={() => openGroup(entry.group)} onShare={() => handleShare(entry.group)} styles={styles} colors={colors} />
+                          <RailCard key={entry.group.id} entry={entry} onOpen={() => openGroup(entry.group)} onShare={() => handleShare(entry)} canShare={canInviteGroup(entry)} styles={styles} colors={colors} />
                         ))}
                       </View>
                     </View>
@@ -773,7 +899,8 @@ export default function Groups() {
                             joining={joiningId === entry.group.id}
                             onOpen={() => openGroup(entry.group)}
                             onJoin={() => handleJoin(entry)}
-                            onShare={() => handleShare(entry.group)}
+                            onShare={() => handleShare(entry)}
+                            canShare={canInviteGroup(entry)}
                             styles={styles}
                             colors={colors}
                           />
@@ -813,6 +940,109 @@ export default function Groups() {
           )}
         </View>
       </ScreenShell>
+
+      <Modal visible={shareSheetVisible && Boolean(selectedGroup)} transparent animationType="slide" statusBarTranslucent onRequestClose={closeShareFlow}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
+          <Pressable style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={closeShareFlow} accessibilityLabel="Close group sharing" />
+          <View style={{ maxHeight: '92%', backgroundColor: colors.modalBackground || colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 14) }}>
+            <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderDefault, marginBottom: 14 }} />
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={{ color: colors.textPrimary, fontSize: 19, fontWeight: '900', marginBottom: 4 }}>Share this group</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19, marginBottom: 14 }}>
+                {selectedGroup?.privacy === 'private' && selectedGroup?.requireApproval !== false
+                  ? 'Friends can request access. An admin still approves each request.'
+                  : 'Invite friends to discover and join this group.'}
+              </Text>
+              {shareCardGroup ? <GroupShareCard group={shareCardGroup} disabled /> : null}
+
+              <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '900', marginTop: 15, marginBottom: 7 }}>INVITE CARD STYLE</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 15 }}>
+                {GROUP_SHARE_THEMES.map((theme) => {
+                  const active = shareTheme === theme.key;
+                  return (
+                    <Pressable key={theme.key} onPress={() => setShareTheme(theme.key)} style={{ width: '18%', minWidth: 48, alignItems: 'center', paddingVertical: 5, borderWidth: 1.5, borderColor: active ? colors.brand : 'transparent', borderRadius: 11, backgroundColor: active ? colors.surfaceSecondary : 'transparent' }} accessibilityRole="button" accessibilityState={{ selected: active }} accessibilityLabel={`${theme.label} group invite style`}>
+                      <View style={{ width: 26, height: 26, borderRadius: 13, overflow: 'hidden', backgroundColor: theme.surface, padding: 3 }}><View style={{ flex: 1, borderRadius: 10, backgroundColor: theme.colors[0] }} /></View>
+                      <Text style={{ color: active ? colors.brand : colors.textSecondary, fontSize: 9, fontWeight: '800', marginTop: 3 }}>{theme.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
+                <Pressable onPress={openGroupShareChat} style={({ pressed }) => ({ width: '48%', minHeight: 46, flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 13, paddingHorizontal: 8, backgroundColor: colors.brand, opacity: pressed ? 0.82 : 1 })} accessibilityRole="button">
+                  <Ionicons name="chatbubble-ellipses-outline" size={17} color={colors.onBrand} /><Text style={{ color: colors.onBrand, fontSize: 12.5, fontWeight: '800' }}>Send in chat</Text>
+                </Pressable>
+                <Pressable onPress={() => { setShareSheetVisible(false); setShareFeedCaption(''); setShareFeedVisible(true); }} style={({ pressed }) => ({ width: '48%', minHeight: 46, flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 13, paddingHorizontal: 8, backgroundColor: colors.surfaceSecondary, opacity: pressed ? 0.82 : 1 })} accessibilityRole="button">
+                  <Ionicons name="newspaper-outline" size={17} color={colors.brand} /><Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '800' }}>Post to feed</Text>
+                </Pressable>
+                <Pressable onPress={copyGroupInvite} style={({ pressed }) => ({ width: '48%', minHeight: 46, flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 13, paddingHorizontal: 8, backgroundColor: colors.surfaceSecondary, opacity: pressed ? 0.82 : 1 })} accessibilityRole="button">
+                  <Ionicons name="copy-outline" size={17} color={colors.brand} /><Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '800' }}>Copy invite</Text>
+                </Pressable>
+                <Pressable onPress={shareGroupExternally} style={({ pressed }) => ({ width: '48%', minHeight: 46, flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 13, paddingHorizontal: 8, backgroundColor: colors.surfaceSecondary, opacity: pressed ? 0.82 : 1 })} accessibilityRole="button">
+                  <Ionicons name="share-social-outline" size={17} color={colors.brand} /><Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '800' }}>Share link</Text>
+                </Pressable>
+              </View>
+              <Pressable onPress={closeShareFlow} style={{ alignItems: 'center', paddingVertical: 14 }} accessibilityRole="button"><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Cancel</Text></Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={shareFriendPickerVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => { setShareFriendPickerVisible(false); setShareEntry(null); }}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
+          <Pressable style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={() => { if (!sharingFriendId) { setShareFriendPickerVisible(false); setShareEntry(null); } }} />
+          <View style={{ height: '78%', maxHeight: 650, backgroundColor: colors.modalBackground || colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 14) }}>
+            <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderDefault, marginBottom: 14 }} />
+            <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '900', marginBottom: 12 }}>Send to a friend</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: 13, backgroundColor: colors.inputBackground, paddingHorizontal: 12, marginBottom: 10 }}>
+              <Ionicons name="search-outline" size={18} color={colors.textTertiary} />
+              <TextInput value={shareFriendSearch} onChangeText={setShareFriendSearch} placeholder="Search friends" placeholderTextColor={colors.placeholder} style={{ flex: 1, color: colors.textPrimary, paddingVertical: 12, fontSize: 14 }} accessibilityLabel="Search friends to invite" />
+            </View>
+            <FlatList
+              data={shareableFriends.filter((friend) => friend.name.toLowerCase().includes(shareFriendSearch.trim().toLowerCase()) || friend.username.toLowerCase().includes(shareFriendSearch.trim().toLowerCase()))}
+              keyExtractor={(item) => item.uid}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 28 }}>{shareFriendsLoading ? <ActivityIndicator color={colors.brand} /> : <Text style={{ color: colors.textSecondary }}>{shareFriendSearch ? 'No friends match that search.' : 'No friends to invite yet.'}</Text>}</View>}
+              renderItem={({ item }) => (
+                <Pressable onPress={() => shareGroupToFriend(item)} disabled={Boolean(sharingFriendId)} style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.borderDefault }} accessibilityRole="button" accessibilityLabel={`Send ${groupTitle(selectedGroup)} to ${item.name}`}>
+                  {item.avatar ? <Image source={{ uri: item.avatar }} style={{ width: 42, height: 42, borderRadius: 21 }} contentFit="cover" /> : <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandLight }}><Text style={{ color: colors.brandText, fontWeight: '900' }}>{item.name.charAt(0).toUpperCase()}</Text></View>}
+                  <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontWeight: '800' }} numberOfLines={1}>{item.name}</Text><Text style={{ color: colors.textSecondary, fontSize: 11 }} numberOfLines={1}>{item.university || item.username || 'UniHelp friend'}</Text></View>
+                  {sharingFriendId === item.uid ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="paper-plane-outline" size={18} color={colors.brand} />}
+                </Pressable>
+              )}
+            />
+            <Pressable onPress={() => { if (!sharingFriendId) { setShareFriendPickerVisible(false); setShareEntry(null); } }} style={{ alignItems: 'center', paddingTop: 12 }} disabled={Boolean(sharingFriendId)} accessibilityRole="button"><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Cancel</Text></Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={shareFeedVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => !shareFeedSubmitting && closeShareFlow()}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
+          <Pressable style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} onPress={() => !shareFeedSubmitting && closeShareFlow()} />
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <View style={{ maxHeight: '92%', backgroundColor: colors.modalBackground || colors.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 18, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 14) }}>
+              <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderDefault, marginBottom: 14 }} />
+              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '900', marginBottom: 12 }}>Post group to feed</Text>
+                {shareCardGroup ? <GroupShareCard group={shareCardGroup} disabled /> : null}
+                <TextInput value={shareFeedCaption} onChangeText={setShareFeedCaption} placeholder="Add a note (optional)" placeholderTextColor={colors.placeholder} multiline maxLength={280} style={{ minHeight: 76, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: 13, backgroundColor: colors.inputBackground, color: colors.textPrimary, padding: 12, marginTop: 12, textAlignVertical: 'top' }} accessibilityLabel="Add a note to the group post" />
+                <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '900', marginTop: 14, marginBottom: 7 }}>AUDIENCE</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {[{ value: 'friends', label: 'Friends', icon: 'people-outline' }, { value: 'everyone', label: 'Everyone', icon: 'globe-outline' }].map((option) => {
+                    const active = shareFeedAudience === option.value;
+                    return <Pressable key={option.value} onPress={() => setShareFeedAudience(option.value)} style={{ flex: 1, minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: active ? colors.brand : colors.borderDefault, borderRadius: 12, backgroundColor: active ? colors.brandLight : colors.surfaceSecondary }} accessibilityRole="button" accessibilityState={{ selected: active }}><Ionicons name={option.icon} size={15} color={active ? colors.brand : colors.textSecondary} /><Text style={{ color: active ? colors.brandText : colors.textSecondary, fontSize: 12, fontWeight: '800' }}>{option.label}</Text></Pressable>;
+                  })}
+                </View>
+                <Pressable onPress={shareGroupToFeed} disabled={shareFeedSubmitting} style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 13, backgroundColor: colors.brand, marginTop: 14, opacity: shareFeedSubmitting ? 0.65 : 1 }} accessibilityRole="button">
+                  {shareFeedSubmitting ? <ActivityIndicator size="small" color={colors.onBrand} /> : <Ionicons name="paper-plane-outline" size={17} color={colors.onBrand} />}
+                  <Text style={{ color: colors.onBrand, fontWeight: '900' }}>{shareFeedSubmitting ? 'Sharing...' : 'Share to feed'}</Text>
+                </Pressable>
+                <Pressable onPress={closeShareFlow} disabled={shareFeedSubmitting} style={{ alignItems: 'center', paddingVertical: 12 }}><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Cancel</Text></Pressable>
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
 
       <CreateFab onPress={handleCreate} bottomInset={insets.bottom} styles={styles} colors={colors} />
     </View>
@@ -954,7 +1184,7 @@ function GroupAvatar({ group, style, styles, textSize = 20 }) {
   );
 }
 
-function RailCard({ entry, onOpen, onShare, styles, colors }) {
+function RailCard({ entry, onOpen, onShare, canShare, styles, colors }) {
   const { group, role, memberCount } = entry;
   const isAdmin = role === 'owner' || role === 'admin';
   const roleLabel = isAdmin ? 'Admin' : 'Member';
@@ -976,20 +1206,22 @@ function RailCard({ entry, onOpen, onShare, styles, colors }) {
         {isAdmin ? <Ionicons name="shield-checkmark" size={16} color={colors.green} /> : null}
         <Ionicons name="chevron-forward" size={16} color={colors.iconSecondary} />
       </Pressable>
-      <Pressable
-        onPress={onShare}
-        hitSlop={6}
-        style={({ pressed }) => [styles.iconActionButton, pressed && { opacity: 0.75 }]}
-        accessibilityRole="button"
-        accessibilityLabel={`Share ${groupTitle(group)}`}
-      >
-        <Ionicons name="share-social-outline" size={17} color={colors.brand} />
-      </Pressable>
+      {canShare ? (
+        <Pressable
+          onPress={onShare}
+          hitSlop={6}
+          style={({ pressed }) => [styles.iconActionButton, pressed && { opacity: 0.75 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Share ${groupTitle(group)}`}
+        >
+          <Ionicons name="share-social-outline" size={17} color={colors.brand} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-function GroupCard({ entry, joining, onOpen, onJoin, onShare, styles, colors }) {
+function GroupCard({ entry, joining, onOpen, onJoin, onShare, canShare, styles, colors }) {
   const { group, role, memberCount, isJoined, isRequested, isPrivate, needsApproval } = entry;
   const title = groupTitle(group);
   const description = groupDescription(group);
@@ -1100,18 +1332,20 @@ function GroupCard({ entry, joining, onOpen, onJoin, onShare, styles, colors }) 
             )}
           </Pressable>
         )}
-        <Pressable
-          onPress={(event) => {
-            event.stopPropagation();
-            onShare();
-          }}
-          hitSlop={6}
-          style={({ pressed }) => [styles.iconActionButton, pressed && { opacity: 0.75 }]}
-          accessibilityRole="button"
-          accessibilityLabel={`Share ${title}`}
-        >
-          <Ionicons name="share-social-outline" size={18} color={colors.brand} />
-        </Pressable>
+        {canShare ? (
+          <Pressable
+            onPress={(event) => {
+              event.stopPropagation();
+              onShare();
+            }}
+            hitSlop={6}
+            style={({ pressed }) => [styles.iconActionButton, pressed && { opacity: 0.75 }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Share ${title}`}
+          >
+            <Ionicons name="share-social-outline" size={18} color={colors.brand} />
+          </Pressable>
+        ) : null}
       </View>
     </Pressable>
   );

@@ -143,6 +143,7 @@ export const createGroup = async ({ form, user, profile, uploads }) => {
     category: form.category,
     privacy: form.privacy,
     allowMemberMessages: form.allowMemberMessages !== false,
+    allowMemberInvites: form.allowMemberInvites !== false,
     rules: form.rules.trim(),
     coverUrl: uploads.coverUrl || '',
     avatarUrl: uploads.avatarUrl || '',

@@ -1146,6 +1146,7 @@ export async function createGroup(payload = {}) {
     category: form.category || 'Academics',
     privacy: form.privacy || 'public',
     allowMemberMessages: form.allowMemberMessages !== false,
+    allowMemberInvites: form.allowMemberInvites !== false,
     requireApproval: form.requireApproval !== false,
     welcomeMessage: String(form.welcomeMessage || '').trim(),
     rules: form.rules || '',

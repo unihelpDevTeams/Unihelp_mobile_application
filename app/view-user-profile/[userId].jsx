@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -41,7 +42,9 @@ import {
   sendMessageRequest,
   unblockStudent,
   getUserProfileById,
+  listenFriends,
 } from '../../src/shared/services/friendships';
+import { sendDirectMessage } from '../../src/shared/services/community';
 
 /* -------------------------------------------------------------------------- */
 /*                         Constants & in-memory caches                       */
@@ -98,6 +101,11 @@ export default function ViewUserProfile() {
   const [relationshipLoaded, setRelationshipLoaded] = useState(() => isSelf || RELATIONSHIP_CACHE.has(relationshipKey));
   const [busy, setBusy] = useState('');
   const [messageModal, setMessageModal] = useState(false);
+  const [profileShareVisible, setProfileShareVisible] = useState(false);
+  const [profileShareSearch, setProfileShareSearch] = useState('');
+  const [profileShareFriends, setProfileShareFriends] = useState([]);
+  const [profileShareLoading, setProfileShareLoading] = useState(false);
+  const [profileShareBusy, setProfileShareBusy] = useState('');
   const [intro, setIntro] = useState('');
   const [messageError, setMessageError] = useState('');
   const [introSent, setIntroSent] = useState(() => INTRO_SENT.has(relationshipKey));
@@ -222,6 +230,27 @@ export default function ViewUserProfile() {
   const isBlocked = relationship.state === RELATIONSHIP.BLOCKED;
   const blockedByMe = isBlocked && relationship.blockedByMe;
   const isFriend = relationship.state === RELATIONSHIP.FRIENDS;
+
+  const profileShareRecipients = useMemo(() => profileShareFriends.map((row) => {
+    const friendUid = (row.users || row.memberIds || []).find((id) => id !== user?.uid);
+    if (!friendUid || friendUid === targetUid) return null;
+    const summary = row.profiles?.[friendUid] || {};
+    return {
+      uid: friendUid,
+      name: summary.name || summary.displayName || summary.username || 'UniHelp student',
+      username: summary.username || '',
+      avatar: summary.avatar || summary.photoURL || summary.photo || '',
+      email: summary.email || '',
+    };
+  }).filter(Boolean), [profileShareFriends, targetUid, user?.uid]);
+
+  useEffect(() => {
+    if (!profileShareVisible || !user?.uid) return undefined;
+    return listenFriends(user.uid, (rows) => {
+      setProfileShareFriends(rows);
+      setProfileShareLoading(false);
+    }, 80);
+  }, [profileShareVisible, user?.uid]);
 
   /* ---------- friend stats ---------- */
 
@@ -533,6 +562,38 @@ export default function ViewUserProfile() {
   const handleUnblock = () =>
     runAction('unblock', () => unblockStudent({ currentUid: user.uid, targetUid }), 'Student unblocked.');
 
+  const shareProfileToFriend = async (friend) => {
+    if (!isFriend || !user?.uid || !friend?.uid || profileShareBusy) return;
+    setProfileShareBusy(friend.uid);
+    const sharedProfile = {
+      uid: targetUid,
+      name: profile?.displayName || profile?.display_name || profile?.username || profile?.name || 'UniHelp student',
+      username: profile?.username || '',
+      avatar: profile?.photo || profile?.photoURL || '',
+      university: profile?.school || profile?.university || profile?.universityName || '',
+      department: profile?.department || profile?.departmentName || '',
+      level: profile?.level || '',
+    };
+    try {
+      const conversationId = await createOrOpenFriendConversation({
+        currentUser: user,
+        otherUser: { id: friend.uid, ...friend },
+        currentProfile: currentProfile || {},
+        otherProfile: friend,
+      });
+      await sendDirectMessage({ id: conversationId, memberIds: [user.uid, friend.uid] }, user, currentProfile || {}, {
+        type: 'profile',
+        sharedProfile,
+      });
+      setProfileShareVisible(false);
+      setFeedback({ type: 'success', text: `${sharedProfile.name}'s profile shared with ${friend.name}.` });
+    } catch (error) {
+      setFeedback({ type: 'error', text: error?.message || 'Could not share this profile. Please try again.' });
+    } finally {
+      setProfileShareBusy('');
+    }
+  };
+
   const anyBusy = !!busy;
 
   const renderActions = () => {
@@ -585,7 +646,8 @@ export default function ViewUserProfile() {
       return (
         <View style={styles.actionContainer}>
           <ActionButton label="Message" icon="chatbubble-ellipses-outline" variant="primary" loading={busy === 'message'} disabled={anyBusy} onPress={openChat} />
-          <ActionButton label="Remove" icon="person-remove-outline" variant="secondary" loading={busy === 'remove'} disabled={anyBusy} onPress={confirmRemove} />
+          <ActionButton icon="share-social-outline" variant="icon" accessibilityLabel={`Share ${profile?.username || 'friend'}'s profile`} loading={Boolean(profileShareBusy)} disabled={anyBusy || Boolean(profileShareBusy)} onPress={() => { setProfileShareSearch(''); setProfileShareLoading(true); setProfileShareVisible(true); }} />
+          <ActionButton icon="person-remove-outline" variant="secondary" loading={busy === 'remove'} disabled={anyBusy} onPress={confirmRemove} />
           <ActionButton icon="ban-outline" variant="icon" accessibilityLabel="Block student" loading={busy === 'block'} disabled={anyBusy} onPress={confirmBlock} />
         </View>
       );
@@ -1006,6 +1068,42 @@ export default function ViewUserProfile() {
                 disabled={!intro.trim() || busy === 'messageRequest'}
                 onPress={submitMessageRequest}
               />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={profileShareVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setProfileShareVisible(false)}>
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <Pressable style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]} onPress={() => !profileShareBusy && setProfileShareVisible(false)} accessibilityLabel="Close profile sharing" />
+          <View style={[styles.modalSheet, { backgroundColor: colors.modalBackground, paddingBottom: Math.max(insets.bottom, 16) + 12, maxHeight: '82%' }]}>
+            <View style={[styles.modalHandle, { backgroundColor: colors.borderDefault }]} />
+            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Share this profile</Text>
+            <Text style={[styles.modalSubtitle, { color: colors.textSecondary, marginBottom: 12 }]}>Choose a friend to send {profileName}&apos;s profile card to.</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: colors.borderDefault, borderRadius: 13, backgroundColor: colors.inputBackground, paddingHorizontal: 12, marginBottom: 10 }}>
+              <Ionicons name="search-outline" size={18} color={colors.textTertiary} />
+              <TextInput value={profileShareSearch} onChangeText={setProfileShareSearch} placeholder="Search friends" placeholderTextColor={colors.placeholder} style={{ flex: 1, color: colors.textPrimary, paddingVertical: 11, fontSize: 14 }} accessibilityLabel="Search friends to share this profile" />
+            </View>
+            <FlatList
+              style={{ flexGrow: 0, minHeight: 100 }}
+              data={profileShareRecipients.filter((friend) => friend.name.toLowerCase().includes(profileShareSearch.trim().toLowerCase()) || friend.username.toLowerCase().includes(profileShareSearch.trim().toLowerCase()))}
+              keyExtractor={(item) => item.uid}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={(
+                <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 24 }}>
+                  {profileShareLoading ? <ActivityIndicator color={colors.brand} /> : <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>{profileShareSearch ? 'No friends match that search.' : 'No other friends are available to share with.'}</Text>}
+                </View>
+              )}
+              renderItem={({ item }) => (
+                <Pressable onPress={() => shareProfileToFriend(item)} disabled={Boolean(profileShareBusy)} style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderDefault }} accessibilityRole="button" accessibilityLabel={`Share ${profileName}'s profile with ${item.name}`}>
+                  {item.avatar ? <Image source={{ uri: item.avatar }} style={{ width: 42, height: 42, borderRadius: 21 }} contentFit="cover" /> : <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandLight }}><Text style={{ color: colors.brandText, fontWeight: '900' }}>{item.name.charAt(0).toUpperCase()}</Text></View>}
+                  <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '800' }} numberOfLines={1}>{item.name}</Text><Text style={{ color: colors.textSecondary, fontSize: 11 }} numberOfLines={1}>{item.username || 'UniHelp friend'}</Text></View>
+                  {profileShareBusy === item.uid ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="paper-plane-outline" size={18} color={colors.brand} />}
+                </Pressable>
+              )}
+            />
+            <View style={styles.modalActions}>
+              <ActionButton label="Cancel" variant="secondary" disabled={Boolean(profileShareBusy)} onPress={() => setProfileShareVisible(false)} />
             </View>
           </View>
         </KeyboardAvoidingView>
