@@ -19,6 +19,8 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -65,7 +67,7 @@ const AUDIENCES = [
 ];
 const AUDIENCE_ICON = Object.fromEntries(AUDIENCES.map((a) => [a.value, a.icon]));
 
-const TYPE_FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Photos'], ['colored', 'Backgrounds'], ['group', 'Groups']];
+const TYPE_FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Photos'], ['video', 'Videos'], ['colored', 'Backgrounds'], ['group', 'Groups']];
 const SORT_FILTERS = [['smart', 'For you'], ['latest', 'Latest'], ['oldest', 'Oldest first'], ['popular', 'Popular']];
 const TIME_FILTERS = [['all', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month']];
 const labelOf = (list, value) => list.find(([v]) => v === value)?.[1] || value;
@@ -79,6 +81,7 @@ const NEW_POSTS_POLL_MS = 60 * 1000;
 const FAB_SIZE = 56;
 const FAB_OFFSET = 20;
 const DELETE_UNDO_MS = 4600;
+const MAX_FEED_VIDEO_BYTES = 100 * 1024 * 1024;
 
 const HOME_TOOLS = [
   { id: 'challenge', title: 'Daily Challenge', note: 'Keep your streak moving', icon: 'flame', route: '/challenge', color: '#EA580C' },
@@ -305,6 +308,11 @@ function PostImage({ uri, onPress, burst, styles }) {
   );
 }
 
+function PostVideo({ uri, styles }) {
+  const player = useVideoPlayer(uri, (instance) => { instance.loop = true; });
+  return <View style={styles.videoWrap}><VideoView player={player} style={styles.video} contentFit="contain" nativeControls /></View>;
+}
+
 const PostCard = React.memo(function PostCard({
   item, liked, styles, colors, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
 }) {
@@ -414,6 +422,7 @@ const PostCard = React.memo(function PostCard({
       {item.type === 'image' && item.imageUrl ? (
         <PostImage key={item.imageUrl} uri={item.imageUrl} onPress={onImageTap} burst={burst} styles={styles} />
       ) : null}
+      {item.type === 'video' && item.imageUrl ? <PostVideo uri={item.imageUrl} styles={styles} /> : null}
 
       {tags.length ? (
         <View style={[styles.hashtagRow, styles.cardPad]}>
@@ -782,6 +791,8 @@ export default function NewsFeedPage() {
     selectedPreset: { borderColor: c.textPrimary },
     imagePreviewWrap: { marginTop: 12, borderRadius: r.xl, overflow: 'hidden' },
     imagePreview: { width: '100%', height: 220, backgroundColor: c.surfacePrimary },
+    videoPreview: { height: 150, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: c.surfacePrimary },
+    videoPreviewText: { color: c.textSecondary, fontSize: 13, fontWeight: '700' },
     removeImageButton: { position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15,23,42,0.65)' },
     composerToolbar: {
       flexDirection: 'row',
@@ -797,6 +808,8 @@ export default function NewsFeedPage() {
     toolButtonActive: { backgroundColor: c.brandLight, borderColor: c.brand },
     toolText: { color: c.textSecondary, fontSize: 12.5, fontWeight: '800' },
     toolTextActive: { color: c.brandText },
+    videoWrap: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000000' },
+    video: { flex: 1 },
     charCount: { marginLeft: 'auto', color: c.textTertiary, fontSize: 12, fontWeight: '700' },
 
     // Post cards: full-width white sections, grey gap between them
@@ -1271,9 +1284,35 @@ export default function NewsFeedPage() {
     }
   }, []);
 
+  const openVideoPicker = useCallback(async () => {
+    if (!isPremiumActive(profile)) {
+      Alert.alert('Premium feature', 'Video posts are available to Premium users.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'View Premium', onPress: () => router.push('/premium') },
+      ]);
+      return;
+    }
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Photo access needed', 'Allow access to your photos to add a video to a post.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], videoMaxDuration: 180 });
+    if (result.canceled) return;
+    const asset = result.assets[0];
+    const info = await FileSystem.getInfoAsync(asset.uri, { size: true });
+    if (Number(info.size || asset.fileSize || 0) > MAX_FEED_VIDEO_BYTES) {
+      Alert.alert('Video is too large', 'Choose a video under 100 MB. It will be compressed before storage.');
+      return;
+    }
+    setSelectedImage({ ...asset, fileSize: Number(info.size || asset.fileSize || 0), mimeType: asset.mimeType || 'video/mp4' });
+    setPostType('video');
+    setComposerOpen(true);
+  }, [profile, router]);
+
   const removeSelectedImage = () => {
     setSelectedImage(null);
-    if (postType === 'image') setPostType('text');
+    if (['image', 'video'].includes(postType)) setPostType('text');
   };
 
   const toggleBackground = () => {
@@ -1307,7 +1346,11 @@ export default function NewsFeedPage() {
   // as "Posting…". On success it is swapped for the real post; on failure it
   // is removed and the draft is restored so nothing is lost.
   const createPost = async () => {
-    if (posting || !content.trim() || (postType === 'image' && !selectedImage)) return;
+    if (posting || !content.trim() || (['image', 'video'].includes(postType) && !selectedImage)) return;
+    if (postType === 'video' && !isPremiumActive(profile)) {
+      Alert.alert('Premium feature', 'Video posts are available to Premium users.');
+      return;
+    }
     const draft = { content, postType, backgroundPreset, postAudience, selectedImage, editingPost };
     tap();
     resetComposer();
@@ -1344,7 +1387,7 @@ export default function NewsFeedPage() {
       content: draft.content,
       audience: draft.postAudience,
       backgroundPreset: draft.postType === 'colored' ? draft.backgroundPreset : undefined,
-      imageUrl: draft.postType === 'image' ? draft.selectedImage?.uri : undefined,
+      imageUrl: ['image', 'video'].includes(draft.postType) ? draft.selectedImage?.uri : undefined,
       authorId: user?.uid,
       authorName: profile?.username || profile?.displayName || 'You',
       authorAvatar: viewerAvatar,
@@ -1359,8 +1402,8 @@ export default function NewsFeedPage() {
     setPosting(true);
     try {
       let image = null;
-      if (draft.postType === 'image') {
-        image = await uploadFeatureMedia({ ...draft.selectedImage, type: draft.selectedImage.mimeType || 'image/jpeg' }, { feature: 'feed', resourceType: 'image' });
+      if (['image', 'video'].includes(draft.postType)) {
+        image = await uploadFeatureMedia({ ...draft.selectedImage, type: draft.selectedImage.mimeType || (draft.postType === 'video' ? 'video/mp4' : 'image/jpeg') }, { feature: 'feed', resourceType: draft.postType });
       }
       const response = await postJson('/api/feed/posts', {
         type: draft.postType,
@@ -1945,7 +1988,7 @@ export default function NewsFeedPage() {
     );
   };
 
-  const canSubmit = content.trim().length > 0 && !(postType === 'image' && !selectedImage);
+  const canSubmit = content.trim().length > 0 && !(['image', 'video'].includes(postType) && !selectedImage);
   const activeFilters = [
     mineOnly ? 'My posts' : null,
     typeFilter !== 'all' ? labelOf(TYPE_FILTERS, typeFilter) : null,
@@ -2264,6 +2307,12 @@ export default function NewsFeedPage() {
               ) : null}
             </View>
           ) : null}
+          {postType === 'video' && selectedImage ? (
+            <View style={styles.imagePreviewWrap}>
+              <View style={styles.videoPreview}><Ionicons name="videocam" size={34} color={colors.brand} /><Text style={styles.videoPreviewText}>Video selected · compressed before upload</Text></View>
+              {!editingPost ? <Pressable style={({ pressed }) => [styles.removeImageButton, pressed && { opacity: 0.8 }]} onPress={removeSelectedImage} accessibilityRole="button" accessibilityLabel="Remove video"><Ionicons name="close" size={16} color="#FFFFFF" /></Pressable> : null}
+            </View>
+          ) : null}
         </ScrollView>
 
         {/* Docked above the keyboard thanks to the KeyboardAvoidingView around the sheet. */}
@@ -2273,6 +2322,10 @@ export default function NewsFeedPage() {
               <Pressable style={[styles.toolButton, postType === 'image' && styles.toolButtonActive]} onPress={openImagePicker} accessibilityRole="button" accessibilityLabel="Add photo">
                 <Ionicons name="image-outline" size={17} color={postType === 'image' ? colors.brandText : colors.textSecondary} />
                 <Text style={[styles.toolText, postType === 'image' && styles.toolTextActive]}>Photo</Text>
+              </Pressable>
+              <Pressable style={[styles.toolButton, postType === 'video' && styles.toolButtonActive]} onPress={openVideoPicker} accessibilityRole="button" accessibilityLabel="Add video">
+                <Ionicons name="videocam-outline" size={17} color={postType === 'video' ? colors.brandText : colors.textSecondary} />
+                <Text style={[styles.toolText, postType === 'video' && styles.toolTextActive]}>Video</Text>
               </Pressable>
               <Pressable style={[styles.toolButton, isColoredDraft && styles.toolButtonActive]} onPress={toggleBackground} accessibilityRole="button" accessibilityLabel="Toggle colored background">
                 <Ionicons name="color-palette-outline" size={17} color={isColoredDraft ? colors.brandText : colors.textSecondary} />

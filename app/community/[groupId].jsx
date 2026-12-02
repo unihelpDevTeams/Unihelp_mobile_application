@@ -2971,18 +2971,41 @@ function GroupDetailScreen({ groupId }) {
     setHubEditor(type);
   };
 
+  const prepareAssignmentAsset = async (asset) => {
+    const prepared = await prepareChatAttachment(asset, { preservePng: false });
+    if (!['image', 'document'].includes(prepared.kind) || (prepared.kind === 'document' && prepared.mimeType !== 'application/pdf')) {
+      throw new Error('Choose a PDF or image attachment.');
+    }
+    if (prepared.kind === 'document' && prepared.uploadedSize > 20 * 1024 * 1024) {
+      throw new Error('PDF attachments must be under 20 MB.');
+    }
+    setAssignmentAttachment(prepared);
+  };
+
   const pickAssignmentAttachment = async () => {
     setAssignmentAttachmentPreparing(true);
     try {
-      const result = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], copyToCacheDirectory: true, multiple: false });
-      if (result.canceled) return;
-      const prepared = await prepareChatAttachment(result.assets?.[0]);
-      if (!['image', 'document'].includes(prepared.kind) || (prepared.kind === 'document' && prepared.mimeType !== 'application/pdf')) {
-        throw new Error('Choose a PDF or image attachment.');
-      }
-      setAssignmentAttachment(prepared);
+      const result = await DocumentPicker.getDocumentAsync({ type: 'application/pdf', copyToCacheDirectory: true, multiple: false });
+      if (!result.canceled) await prepareAssignmentAsset(result.assets?.[0]);
     } catch (error) {
-      Alert.alert('Could not add attachment', error?.message || 'Choose a PDF or image under the allowed size.');
+      Alert.alert('Could not add PDF', error?.message || 'Choose a PDF attachment under 20 MB.');
+    } finally {
+      setAssignmentAttachmentPreparing(false);
+    }
+  };
+
+  const pickAssignmentPhoto = async () => {
+    setAssignmentAttachmentPreparing(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Permission needed', 'Allow photo-library access to attach a picture.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+      if (!result.canceled) await prepareAssignmentAsset(result.assets?.[0]);
+    } catch (error) {
+      Alert.alert('Could not add picture', error?.message || 'Choose an image under 10 MB after optimization.');
     } finally {
       setAssignmentAttachmentPreparing(false);
     }
@@ -4519,7 +4542,18 @@ function GroupDetailScreen({ groupId }) {
               <Text style={styles.fieldLabel}>Priority</Text><View style={styles.chipRow}>{['low', 'normal', 'high'].map((item) => <Pressable key={item} onPress={() => setAssignmentPriority(item)} style={[styles.chip, assignmentPriority === item && styles.chipActive]}><Text style={[styles.chipText, assignmentPriority === item && styles.chipTextActive]}>{item}</Text></Pressable>)}</View>
               <Text style={styles.fieldLabel}>Instructions (optional)</Text><TextInput value={assignmentDescription} onChangeText={setAssignmentDescription} style={[styles.fieldInput, styles.fieldTextArea]} multiline placeholder="What needs to be submitted?" placeholderTextColor={colors.textTertiary} />
               <Text style={styles.fieldLabel}>Attachment (optional)</Text>
-              {assignmentAttachment ? <View style={styles.linkCard}><Ionicons name={String(assignmentAttachment.mimeType || '').startsWith('image/') ? 'image-outline' : 'document-text-outline'} size={18} color={colors.brand} /><Text style={[styles.linkText, { flex: 1 }]} numberOfLines={1}>{assignmentAttachment.fileName || assignmentAttachment.name || 'Assignment attachment'}</Text><Pressable onPress={() => setAssignmentAttachment(null)} hitSlop={8} accessibilityLabel="Remove assignment attachment"><Ionicons name="close-circle" size={21} color={colors.textTertiary} /></Pressable></View> : <Pressable disabled={assignmentAttachmentPreparing} onPress={pickAssignmentAttachment} style={styles.linkCard}><Ionicons name="attach-outline" size={18} color={colors.brand} /><Text style={styles.linkText}>{assignmentAttachmentPreparing ? 'Preparing attachment…' : 'Add PDF or image (optimized before upload)'}</Text></Pressable>}
+              {assignmentAttachment ? <View style={styles.linkCard}><Ionicons name={String(assignmentAttachment.mimeType || '').startsWith('image/') ? 'image-outline' : 'document-text-outline'} size={18} color={colors.brand} /><Text style={[styles.linkText, { flex: 1 }]} numberOfLines={1}>{assignmentAttachment.name || 'Assignment attachment'}</Text><Pressable onPress={() => setAssignmentAttachment(null)} hitSlop={8} accessibilityLabel="Remove assignment attachment"><Ionicons name="close-circle" size={21} color={colors.textTertiary} /></Pressable></View> : (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Pressable disabled={assignmentAttachmentPreparing} onPress={pickAssignmentAttachment} style={[styles.linkCard, { flex: 1 }]} accessibilityRole="button">
+                    <Ionicons name="document-text-outline" size={18} color={colors.brand} />
+                    <Text style={styles.linkText}>{assignmentAttachmentPreparing ? 'Preparing…' : 'Add PDF'}</Text>
+                  </Pressable>
+                  <Pressable disabled={assignmentAttachmentPreparing} onPress={pickAssignmentPhoto} style={[styles.linkCard, { flex: 1 }]} accessibilityRole="button">
+                    <Ionicons name="image-outline" size={18} color={colors.brand} />
+                    <Text style={styles.linkText}>{assignmentAttachmentPreparing ? 'Preparing…' : 'Add picture'}</Text>
+                  </Pressable>
+                </View>
+              )}
             </> : hubEditor === 'attendance' ? <>
               {attendancePickerOpen ? <DateTimePicker value={attendanceDate} mode="date" onChange={(_, value) => { setAttendancePickerOpen(false); if (value) setAttendanceDate(value); }} /> : null}
               <Text style={styles.fieldLabel}>Session name</Text><TextInput value={attendanceTitle} onChangeText={setAttendanceTitle} style={styles.fieldInput} placeholder="MEE 301 lecture" placeholderTextColor={colors.textTertiary} />

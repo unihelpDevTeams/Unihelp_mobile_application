@@ -33,15 +33,12 @@ import { useThemeStyles } from '../../src/shared/theme/createStyles';
 import { buildShareUrl, shareContent } from '../../utils/share';
 import { useAuth } from '../../context/AuthContext';
 
-/* -------------------------------------------------------------------------- */
-/*  Setup + constants                                                         */
-/* -------------------------------------------------------------------------- */
 
 if (Platform.OS === 'android' && !global.nativeFabricUIManager && UIManager.setLayoutAnimationEnabledExperimental) {
   try {
     UIManager.setLayoutAnimationEnabledExperimental(true);
   } catch (_error) {
-    // Layout animation is a nicety only.
+    // ignore
   }
 }
 
@@ -70,10 +67,10 @@ const NEW_GROUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MEMBERSHIP_FILTERS = [
   { key: 'all', label: 'All', icon: 'albums-outline' },
+  { key: 'unread', label: 'Unread', icon: 'mail-unread-outline' },
   { key: 'joined', label: 'Joined', icon: 'checkmark-circle-outline' },
   { key: 'available', label: 'Available', icon: 'person-add-outline' },
   { key: 'private', label: 'Private', icon: 'lock-closed-outline' },
-  { key: 'unread', label: 'Unread', icon: 'mail-unread-outline' },
 ];
 
 const SORT_OPTIONS = [

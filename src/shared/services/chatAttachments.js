@@ -26,7 +26,7 @@ export const attachmentKind = (file = {}) => {
   return 'document';
 };
 
-export async function prepareChatAttachment(asset) {
+export async function prepareChatAttachment(asset, { preservePng = true } = {}) {
   const name = String(asset?.name || asset?.fileName || `attachment-${Date.now()}`).replace(/[\\/]/g, '_');
   const mimeType = String(asset?.mimeType || asset?.type || 'application/octet-stream').toLowerCase();
   if (!asset?.uri || unsafeName.test(name) || /html|javascript|x-msdownload|x-msdos-program/.test(mimeType)) {
@@ -37,29 +37,37 @@ export async function prepareChatAttachment(asset) {
   const originalSize = Number(asset.size || asset.fileSize || info.size || 0);
   const kind = attachmentKind({ mimeType });
   const limit = CHAT_ATTACHMENT_LIMITS[kind];
-  if (originalSize > limit) throw new Error(`${kind === 'document' ? 'Documents' : `${kind}s`} must be under ${humanSize(limit)}.`);
   if (kind === 'document' && !DOCUMENT_MIME_TYPES.includes(mimeType)) throw new Error('Choose a PDF, Office document, or plain text file.');
 
   let uri = asset.uri;
+  let outputName = name;
+  let outputMimeType = mimeType;
   let uploadedSize = originalSize;
   let compressionStatus = 'original';
   if (kind === 'image' && !['image/gif', 'image/svg+xml'].includes(mimeType)) {
-    const isTransparent = mimeType === 'image/png';
+    const isTransparent = mimeType === 'image/png' && preservePng;
+    const outputFormat = isTransparent ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG;
     try {
       const result = await ImageManipulator.manipulateAsync(
         asset.uri,
         [{ resize: { width: 1920 } }],
-        { compress: isTransparent ? 1 : 0.8, format: isTransparent ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG },
+        { compress: isTransparent ? 1 : 0.8, format: outputFormat },
       );
       const resultInfo = await FileSystem.getInfoAsync(result.uri, { size: true });
       if (resultInfo.exists && resultInfo.size && resultInfo.size < originalSize) {
         uri = result.uri;
         uploadedSize = resultInfo.size;
         compressionStatus = 'optimized';
+        if (!isTransparent) {
+          outputMimeType = 'image/jpeg';
+          outputName = name.replace(/\.[^.]+$/, '.jpg');
+          if (outputName === name && !/\.jpg$/i.test(name)) outputName = `${name}.jpg`;
+        }
       }
     } catch {
       // A picker result is still safe to send when optional optimization fails.
     }
   }
-  return { uri, name, mimeType, type: mimeType, kind, originalSize, size: uploadedSize, uploadedSize, compressionStatus, width: asset.width, height: asset.height, duration: asset.duration };
+  if (uploadedSize > limit) throw new Error(`${kind === 'document' ? 'Documents' : `${kind}s`} must be under ${humanSize(limit)}.`);
+  return { uri, name: outputName, mimeType: outputMimeType, type: outputMimeType, kind, originalSize, size: uploadedSize, uploadedSize, compressionStatus, width: asset.width, height: asset.height, duration: asset.duration };
 }
