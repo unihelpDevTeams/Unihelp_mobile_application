@@ -21,6 +21,14 @@ const hubCollection = (groupId, name) => collection(db, 'groups', groupId, name)
 const mapDocs = (snapshot) => snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 
 const cleanText = (value, max = 2000) => String(value || '').trim().slice(0, max);
+const toHubDate = (value) => {
+  if (!value) return null;
+  if (typeof value.toDate === 'function') return value.toDate();
+  if (typeof value.toMillis === 'function') return new Date(value.toMillis());
+  if (typeof value.seconds === 'number') return new Date(value.seconds * 1000);
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
 const MAX_TABLE_COLUMNS = 12;
 const cleanColumns = (columns = []) => (columns || []).map((column) => cleanText(column, 40)).filter(Boolean);
 const validateTableColumns = (columns) => {
@@ -90,6 +98,14 @@ export const listenGroupAttendanceRecords = (groupId, callback) => onSnapshot(
   () => callback([])
 );
 
+// Identifier submissions contain private check-in details. The Firestore rules
+// expose this collection only to attendance managers (or the submitting user).
+export const listenGroupAttendanceIdentifiers = (groupId, callback) => onSnapshot(
+  hubCollection(groupId, 'attendanceIdentifiers'),
+  (snapshot) => callback(mapDocs(snapshot)),
+  () => callback([])
+);
+
 export const listenGroupTables = (groupId, callback) => onSnapshot(
   query(hubCollection(groupId, 'sharedTables'), orderBy('createdAt', 'desc'), limit(30)),
   (snapshot) => callback(mapDocs(snapshot)),
@@ -103,8 +119,8 @@ export const listenGroupTableRows = (groupId, tableId, callback) => {
 
 export async function createGroupAssignment(groupId, input) {
   const title = cleanText(input.title, 160);
-  const dueAt = new Date(input.dueAt);
-  if (!title || Number.isNaN(dueAt.getTime())) throw new Error('An assignment title and valid due date are required.');
+  const dueAt = toHubDate(input.dueAt);
+  if (!title || !dueAt || dueAt.getTime() <= Date.now()) throw new Error('An assignment title and future due date are required.');
   const ref = await addDoc(hubCollection(groupId, 'assignments'), {
     groupId, title, dueAt, description: cleanText(input.description),
     category: cleanText(input.category, 40) || 'Assignment',
@@ -243,7 +259,12 @@ export async function deleteGroupTableRow(groupId, tableId, rowId) {
 }
 
 export async function updateGroupAssignment(groupId, assignmentId, changes) {
-  await updateDoc(doc(db, 'groups', groupId, 'assignments', assignmentId), { ...changes, updatedAt: serverTimestamp() });
+  const next = { ...changes };
+  if (Object.prototype.hasOwnProperty.call(next, 'dueAt')) {
+    next.dueAt = toHubDate(next.dueAt);
+    if (!next.dueAt || next.dueAt.getTime() <= Date.now()) throw new Error('Choose a future due date for the assignment.');
+  }
+  await updateDoc(doc(db, 'groups', groupId, 'assignments', assignmentId), { ...next, updatedAt: serverTimestamp() });
 }
 
 export async function deleteGroupAssignment(groupId, assignmentId) {

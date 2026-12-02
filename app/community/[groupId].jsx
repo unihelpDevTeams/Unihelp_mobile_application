@@ -95,6 +95,7 @@ import {
   listenGroupAssignments,
   listenGroupAnnouncements,
   listenGroupAttendanceRecords,
+  listenGroupAttendanceIdentifiers,
   listenGroupAttendanceSessions,
   listenGroupHubPermissions,
   listenGroupSchedules,
@@ -228,8 +229,17 @@ const getMillis = (message) => {
   if (!created) return 0;
   if (typeof created.toMillis === 'function') return created.toMillis();
   if (typeof created.seconds === 'number') return created.seconds * 1000;
+  if (typeof created._seconds === 'number') return created._seconds * 1000;
+  if (typeof created === 'number') return created < 100000000000 ? created * 1000 : created;
   const parsed = new Date(created).getTime();
   return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const getValidHubDate = (value, fallback = null) => {
+  const millis = getMillis({ createdAt: value });
+  if (!millis) return fallback;
+  const date = new Date(millis);
+  return Number.isNaN(date.getTime()) ? fallback : date;
 };
 
 const startOfDay = (ms) => {
@@ -1278,7 +1288,7 @@ const MessageRow = React.memo(function MessageRow({
             <Text style={[styles.messageBody, mine && styles.messageBodyMine, mine && bubbleInk && { color: bubbleInk.text, fontSize: bubbleAppearance?.fontSize }, styles.messageDeleted]}>This message was deleted</Text>
           ) : message.type === 'sticker' ? (
             <View style={sending ? styles.pendingDim : null}>
-              <StickerMessage message={message} isMine={mine} onLongPress={() => onLongPress(message)} />
+              <StickerMessage message={message} isMine={mine} onLongPress={() => onLongPress(message)} onDelete={() => onLongPress(message)} />
             </View>
           ) : message.type === 'poll' && message.poll ? (
             <PollMessage message={message} mine={mine} uid={uid} styles={styles} colors={colors} voting={votingPollId === message.id} onVote={onVotePoll} onViewVoters={onViewPollVoters} onEdit={onEditPoll} onToggleClosed={onTogglePollClosed} />
@@ -1295,12 +1305,12 @@ const MessageRow = React.memo(function MessageRow({
             const kind = attachmentKind(attachment);
             const media = { ...attachment, kind, authorName: message.senderName };
             if (kind === 'image') {
-              return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} style={styles.chatAttachment} accessibilityRole="imagebutton" accessibilityLabel="Open image attachment"><Image source={{ uri: attachment.url }} style={styles.chatAttachmentImage} resizeMode="cover" /></Pressable>;
+              return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} onLongPress={() => onLongPress(message)} delayLongPress={220} style={styles.chatAttachment} accessibilityRole="imagebutton" accessibilityLabel="Open image attachment"><Image source={{ uri: attachment.url }} style={styles.chatAttachmentImage} resizeMode="cover" /></Pressable>;
             }
             if (kind === 'video') {
-              return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} style={[styles.chatAttachment, styles.chatAttachmentVideo]} accessibilityRole="button" accessibilityLabel="Play video attachment"><Ionicons name="play-circle" size={42} color={mine ? '#FFFFFF' : colors.brand} /><Text style={[styles.messageTime, mine && styles.messageTimeMine]} numberOfLines={1}>{attachment.name || 'Video'}</Text></Pressable>;
+              return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} onLongPress={() => onLongPress(message)} delayLongPress={220} style={[styles.chatAttachment, styles.chatAttachmentVideo]} accessibilityRole="button" accessibilityLabel="Play video attachment"><Ionicons name="play-circle" size={42} color={mine ? '#FFFFFF' : colors.brand} /><Text style={[styles.messageTime, mine && styles.messageTimeMine]} numberOfLines={1}>{attachment.name || 'Video'}</Text></Pressable>;
             }
-            return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} style={[styles.chatAttachment, styles.chatAttachmentDocument]} accessibilityRole="button" accessibilityLabel={`Open ${attachment.name || 'document'}`}><Ionicons name="document-text-outline" size={23} color={mine ? '#FFFFFF' : colors.brand} /><View style={{ flex: 1 }}><Text style={[styles.chatAttachmentName, mine && styles.messageBodyMine]} numberOfLines={1}>{attachment.name || 'Document'}</Text><Text style={[styles.chatAttachmentMeta, mine && styles.messageTimeMine]}>{formatFileSize(attachment.size) || 'Document'}</Text></View></Pressable>;
+            return <Pressable key={`${attachment.url}-${index}`} onPress={() => onOpenAttachment(media)} onLongPress={() => onLongPress(message)} delayLongPress={220} style={[styles.chatAttachment, styles.chatAttachmentDocument]} accessibilityRole="button" accessibilityLabel={`Open ${attachment.name || 'document'}`}><Ionicons name="document-text-outline" size={23} color={mine ? '#FFFFFF' : colors.brand} /><View style={{ flex: 1 }}><Text style={[styles.chatAttachmentName, mine && styles.messageBodyMine]} numberOfLines={1}>{attachment.name || 'Document'}</Text><Text style={[styles.chatAttachmentMeta, mine && styles.messageTimeMine]}>{formatFileSize(attachment.size) || 'Document'}</Text></View></Pressable>;
           }) : null}
 
           {footer}
@@ -1406,6 +1416,7 @@ function GroupDetailScreen({ groupId }) {
   const [assignmentProgressUpdating, setAssignmentProgressUpdating] = useState({});
   const [attendanceSessions, setAttendanceSessions] = useState([]);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const [attendanceIdentifiers, setAttendanceIdentifiers] = useState([]);
   const [hubTables, setHubTables] = useState([]);
   const [selectedHubTable, setSelectedHubTable] = useState(null);
   const [hubTableRows, setHubTableRows] = useState([]);
@@ -1587,9 +1598,12 @@ function GroupDetailScreen({ groupId }) {
     const stopAssignmentProgress = listenAssignmentProgress(groupId, setAssignmentProgress);
     const stopAttendanceSessions = listenGroupAttendanceSessions(groupId, setAttendanceSessions);
     const stopAttendanceRecords = listenGroupAttendanceRecords(groupId, setAttendanceRecords);
+    const stopAttendanceIdentifiers = canManageAttendance
+      ? listenGroupAttendanceIdentifiers(groupId, setAttendanceIdentifiers)
+      : () => setAttendanceIdentifiers([]);
     const stopTables = listenGroupTables(groupId, setHubTables);
-    return () => { stopSchedules(); stopAnnouncements(); stopPermissions(); stopAssignments(); stopAssignmentProgress(); stopAttendanceSessions(); stopAttendanceRecords(); stopTables(); };
-  }, [groupId, isMember]);
+    return () => { stopSchedules(); stopAnnouncements(); stopPermissions(); stopAssignments(); stopAssignmentProgress(); stopAttendanceSessions(); stopAttendanceRecords(); stopAttendanceIdentifiers(); stopTables(); };
+  }, [groupId, isMember, canManageAttendance]);
 
   useEffect(() => {
     if (!groupId || !selectedHubTable?.id) { setHubTableRows([]); return undefined; }
@@ -2358,6 +2372,28 @@ function GroupDetailScreen({ groupId }) {
     );
   };
 
+  const sendGif = (gif) => {
+    if (!gif?.url || !group || !user || !isMember || !canSendMessages) return;
+    const replyPayload = buildReplyPayload();
+    const attachments = [{
+      url: gif.url,
+      previewUrl: gif.previewUrl || gif.url,
+      fileName: `${gif.title || 'GIF'}.gif`,
+      name: gif.title || 'GIF',
+      type: 'image',
+      mimeType: 'image/gif',
+      size: 0,
+      uploadedSize: 0,
+      originalSize: 0,
+      compressionStatus: 'original',
+      storageProvider: 'giphy',
+    }];
+    queueMessage(
+      { type: 'image', text: '', attachments },
+      { type: 'image', text: '', attachments, replyTo: replyPayload }
+    );
+  };
+
   const submitPoll = async () => {
     if (!canSubmitPoll) return;
     setPollSubmitting(true);
@@ -2950,7 +2986,7 @@ function GroupDetailScreen({ groupId }) {
       const end = item.endAt ? new Date(getMillis({ createdAt: item.endAt })) : new Date(start.getTime() + 3600000);
       setScheduleCourseCode(item.courseCode || ''); setScheduleTitle(item.title || ''); setScheduleVenue(item.venue || ''); setScheduleStartDate(start); setScheduleStartTime(start); setScheduleEndTime(Number.isNaN(end.getTime()) ? new Date(start.getTime() + 3600000) : end); setScheduleType(item.classType || 'Lecture'); setScheduleNotes(item.description || ''); setScheduleReminders((item.reminderMinutes || []).length > 0);
     } else if (type === 'assignment') {
-      setAssignmentTitle(item.title || ''); setAssignmentDescription(item.description || ''); setAssignmentDueAt(new Date(getMillis({ createdAt: item.dueAt }))); setAssignmentPriority(item.priority || 'normal'); setAssignmentAttachment(item.attachment || null);
+      setAssignmentTitle(item.title || ''); setAssignmentDescription(item.description || ''); setAssignmentDueAt(getValidHubDate(item.dueAt, new Date(Date.now() + 7 * 86400000))); setAssignmentPriority(item.priority || 'normal'); setAssignmentAttachment(item.attachment || null);
     } else if (type === 'attendance') {
       setAttendanceTitle(item.title || ''); setAttendanceDate(new Date(getMillis({ createdAt: item.date })));
     } else if (type === 'table') {
@@ -3080,7 +3116,7 @@ function GroupDetailScreen({ groupId }) {
         Alert.alert('Check the class time', 'Choose a future start time and an end time after it.');
         return;
       }
-    } else if (hubEditor === 'assignment' && (!assignmentTitle.trim() || assignmentDueAt.getTime() <= Date.now())) {
+    } else if (hubEditor === 'assignment' && (!assignmentTitle.trim() || !getValidHubDate(assignmentDueAt) || getValidHubDate(assignmentDueAt).getTime() <= Date.now())) {
       Alert.alert('Check the assignment', 'Add a title and choose a future due date.');
       return;
     } else if (hubEditor === 'attendance' && !attendanceTitle.trim()) {
@@ -3418,7 +3454,43 @@ function GroupDetailScreen({ groupId }) {
     if (activeTab === 'Attendance') return (
       <ScrollView style={styles.tabContent} contentContainerStyle={styles.tabContentInner} showsVerticalScrollIndicator={false}>
         <View style={styles.hubSectionHeader}><View><Text style={styles.hubHeading}>Attendance</Text><Text style={styles.hubSubtitle}>Check in to class sessions and activities.</Text></View>{canManageAttendance ? <Pressable style={styles.publishButton} onPress={() => openNewHubEditor('attendance')}><Text style={styles.publishText}>＋ Session</Text></Pressable> : null}</View>
-        {attendanceSessions.length ? attendanceSessions.map((item) => { const checkedIn = attendanceRecords.some((record) => record.sessionId === item.id && record.userId === uid); const count = attendanceRecords.filter((record) => record.sessionId === item.id).length; return <View key={item.id} style={styles.hubNoticeCard}><Text style={styles.hubNoticeTitle}>{item.title}</Text><Text style={styles.postTime}>{hubDateTime(item.date)} · {count} checked in</Text><View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}><Pressable onPress={() => openHubItemShare('attendance', item)}><Text style={styles.hubTextLink}>Share</Text></Pressable><Pressable disabled={checkedIn} onPress={() => checkInToAttendance(groupId, item.id).catch((error) => Alert.alert('Could not check in', error.message))} style={[styles.mediaFilter, checkedIn && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, checkedIn && styles.mediaFilterTextActive]}>{checkedIn ? 'Checked in' : 'Check in'}</Text></Pressable>{canManageAttendance ? <><Pressable onPress={() => openHubEditorForEdit('attendance', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('attendance session', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}</View></View>; }) : <View style={styles.hubEmptyPanel}><Ionicons name="checkbox-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No attendance sessions</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Your admin can create a session when attendance is needed.</Text></View>}
+        {attendanceSessions.length ? attendanceSessions.map((item) => {
+          const sessionRecords = attendanceRecords.filter((record) => record.sessionId === item.id);
+          const checkedIn = sessionRecords.some((record) => record.userId === uid);
+          const identifiersByUser = new Map(
+            attendanceIdentifiers
+              .filter((entry) => entry.sessionId === item.id)
+              .map((entry) => [entry.userId, entry])
+          );
+          const memberById = new Map(members.map((member) => [String(member.uid || member.id), member]));
+          return (
+            <View key={item.id} style={styles.hubNoticeCard}>
+              <Text style={styles.hubNoticeTitle}>{item.title}</Text>
+              <Text style={styles.postTime}>{hubDateTime(item.date)} · {sessionRecords.length} checked in</Text>
+              <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                <Pressable onPress={() => openHubItemShare('attendance', item)}><Text style={styles.hubTextLink}>Share</Text></Pressable>
+                <Pressable disabled={checkedIn} onPress={() => checkInToAttendance(groupId, item.id)} style={[styles.mediaFilter, checkedIn && styles.mediaFilterActive]}><Text style={[styles.mediaFilterText, checkedIn && styles.mediaFilterTextActive]}>{checkedIn ? 'Checked in' : 'Check in'}</Text></Pressable>
+                {canManageAttendance ? <><Pressable onPress={() => openHubEditorForEdit('attendance', item)}><Text style={styles.hubTextLink}>Edit</Text></Pressable><Pressable onPress={() => confirmHubDelete('attendance session', item)}><Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Delete</Text></Pressable></> : null}
+              </View>
+              {canManageAttendance ? (
+                <View style={{ marginTop: 14, gap: 8 }}>
+                  <Text style={styles.fieldLabel}>Checked-in students</Text>
+                  {sessionRecords.length ? sessionRecords.map((record) => {
+                    const member = memberById.get(String(record.userId)) || {};
+                    const identifier = identifiersByUser.get(record.userId);
+                    return (
+                      <View key={record.id || `${item.id}_${record.userId}`} style={{ padding: 10, borderRadius: 12, backgroundColor: colors.surfaceSecondary }}>
+                        <Text style={styles.memberName}>{member.name || member.displayName || member.username || 'Group member'}</Text>
+                        <Text style={styles.postTime}>{identifier?.label || item.identifierLabel || 'Identifier'}: {identifier?.value || 'Details unavailable'}</Text>
+                        <Text style={styles.postTime}>Checked in {hubDateTime(record.checkedInAt)}</Text>
+                      </View>
+                    );
+                  }) : <Text style={styles.postTime}>No one has checked in yet.</Text>}
+                </View>
+              ) : null}
+            </View>
+          );
+        }) : <View style={styles.hubEmptyPanel}><Ionicons name="checkbox-outline" size={27} color={colors.textTertiary} /><Text style={styles.hubToolTitle}>No attendance sessions</Text><Text style={[styles.hubSubtitle, { textAlign: 'center' }]}>Your admin can create a session when attendance is needed.</Text></View>}
       </ScrollView>
     );
 
@@ -3857,7 +3929,22 @@ function GroupDetailScreen({ groupId }) {
             </> : <View style={styles.flex}>{renderWorkspaceTab()}</View>}
           </View>
 
-          <StickerPicker visible={stickerPickerVisible} onClose={() => setStickerPickerVisible(false)} onSelect={sendSticker} />
+          <StickerPicker
+            visible={stickerPickerVisible}
+            onClose={() => setStickerPickerVisible(false)}
+            onSelect={sendSticker}
+            onSelectGif={sendGif}
+            onSelectEmoji={(emoji) => handleDraftChange(`${draft || ''}${emoji}`)}
+            onBackspace={() => {
+              const chars = Array.from(draft || '');
+              chars.pop();
+              handleDraftChange(chars.join(''));
+            }}
+            composerValue={activeText}
+            onComposerChange={handleDraftChange}
+            composerDisabled={!canSubmit}
+            onComposerSend={() => { setStickerPickerVisible(false); send(); }}
+          />
           <Modal visible={Boolean(viewerMedia)} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setViewerMedia(null)}>
             <GroupMediaViewer media={viewerMedia} onClose={() => setViewerMedia(null)} />
           </Modal>

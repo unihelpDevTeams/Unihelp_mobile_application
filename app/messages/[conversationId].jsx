@@ -1430,7 +1430,7 @@ const MessageRow = React.memo(function MessageRow({
     body = (
       <View style={sending ? styles.pendingDim : null}>
         {replyBlock}
-        <StickerMessage message={message} isMine={mine} onLongPress={handleLongPress} />
+        <StickerMessage message={message} isMine={mine} onLongPress={handleLongPress} onDelete={handleLongPress} />
         {footer ? <View style={styles.outsideFooter}>{footer}</View> : null}
       </View>
     );
@@ -2704,6 +2704,30 @@ function ConversationScreen({ conversationId }) {
     await deliver(clientId, { type: 'sticker', stickerId: share.id, replyTo: reply }, { ...optimistic, status: 'sent' });
   };
 
+  const sendGif = async (gif) => {
+    if (!gif?.url || !conversation || !user || !canChat) return;
+    const clientId = createMessageClientId();
+    const reply = buildReplyPayload(replyTo);
+    const attachments = [{
+      url: gif.url,
+      previewUrl: gif.previewUrl || gif.url,
+      fileName: `${gif.title || 'GIF'}.gif`,
+      name: gif.title || 'GIF',
+      type: 'image',
+      mimeType: 'image/gif',
+      size: 0,
+      uploadedSize: 0,
+      originalSize: 0,
+      compressionStatus: 'original',
+      storageProvider: 'giphy',
+    }];
+    const optimistic = { ...baseOptimistic(clientId), type: 'image', text: '', attachments, replyTo: reply };
+    setMessages((prev) => reconcileIncomingMessage(prev, optimistic));
+    setReplyTo(null);
+    scrollToBottom();
+    await deliver(clientId, { type: 'image', text: '', attachments, replyTo: reply }, { ...optimistic, status: 'sent' });
+  };
+
   const sendFriendProfile = async (friend) => {
     if (!friend?.uid || !conversation || !user || !canChat) return;
     const clientId = createMessageClientId();
@@ -3960,12 +3984,17 @@ function ConversationScreen({ conversationId }) {
           visible={stickerPickerVisible}
           onClose={() => setStickerPickerVisible(false)}
           onSelect={sendSticker}
+          onSelectGif={sendGif}
           onSelectEmoji={(emoji) => handleDraftChange(`${draft || ''}${emoji}`)}
           onBackspace={() => {
             const chars = Array.from(draft || '');
             chars.pop();
             handleDraftChange(chars.join(''));
           }}
+          composerValue={activeText}
+          onComposerChange={handleDraftChange}
+          composerDisabled={!canSubmit}
+          onComposerSend={() => { setStickerPickerVisible(false); send(); }}
         />
         <Modal visible={attachmentMenuVisible} transparent animationType="fade" onRequestClose={() => setAttachmentMenuVisible(false)}>
           <View style={styles.modalOverlay}>

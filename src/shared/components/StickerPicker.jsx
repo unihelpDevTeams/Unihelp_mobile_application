@@ -39,7 +39,7 @@ const TOAST_DURATION_MS = 3000;
 const HEART_ACTIVE = '#FF4D6D';
 const RECENT_EMOJIS_KEY = '@unihelp_recent_emojis';
 const MAX_RECENT_EMOJIS = 16;
-const GIPHY_API_KEY = process.env.EXPO_PUBLIC_GIPHY_API_KEY || '';
+const GIPHY_API_KEY = process.env.EXPO_PUBLIC_GIPHY_API_KEY || 'pdCKZXjc5RFGsbJ7rZmspaPm1ibBR6Sn';
 
 const TABS = [
   { key: 'mine', label: 'Mine', icon: 'person-outline' },
@@ -111,6 +111,11 @@ export default function StickerPicker({
   onBackspace,
   onSelectGif,
   initialMode = 'emoji',
+  composerValue,
+  onComposerChange,
+  onComposerSend,
+  composerDisabled = false,
+  composerPlaceholder = 'Type a message...',
 }) {
   const { user } = useAuth();
   const { colors } = useTheme();
@@ -728,6 +733,29 @@ export default function StickerPicker({
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close picker" />
 
         <View style={[styles.sheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 12) }]}>
+          {typeof onComposerChange === 'function' ? (
+            <View style={styles.floatingComposer}>
+              <TextInput
+                value={composerValue || ''}
+                onChangeText={onComposerChange}
+                placeholder={composerPlaceholder}
+                placeholderTextColor={colors.textTertiary}
+                style={styles.floatingComposerInput}
+                multiline
+                maxLength={2000}
+                accessibilityLabel="Message input"
+              />
+              <Pressable
+                style={[styles.floatingComposerButton, composerDisabled && styles.floatingComposerButtonDisabled]}
+                onPress={onComposerSend}
+                disabled={composerDisabled || typeof onComposerSend !== 'function'}
+                accessibilityRole="button"
+                accessibilityLabel="Send message"
+              >
+                <Ionicons name="send" size={17} color={colors.onBrand || '#FFFFFF'} />
+              </Pressable>
+            </View>
+          ) : null}
           <View style={styles.handle} />
 
           {/* WhatsApp-style top mode bar: Search | [Emoji | GIF | Stickers] | Backspace */}
@@ -922,6 +950,35 @@ const createStyles = (c, s, r) => ({
     paddingTop: s.sm,
     overflow: 'hidden',
   },
+  floatingComposer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: s.sm,
+    marginBottom: s.sm,
+    padding: 6,
+    borderRadius: r.xl,
+    backgroundColor: c.surfacePrimary,
+    borderWidth: 1,
+    borderColor: c.borderDefault,
+  },
+  floatingComposerInput: {
+    flex: 1,
+    minHeight: 40,
+    maxHeight: 92,
+    paddingHorizontal: s.sm,
+    paddingVertical: 8,
+    color: c.textPrimary,
+    fontSize: 15,
+  },
+  floatingComposerButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.brand,
+  },
+  floatingComposerButtonDisabled: { opacity: 0.42 },
   handle: {
     alignSelf: 'center',
     width: 40,

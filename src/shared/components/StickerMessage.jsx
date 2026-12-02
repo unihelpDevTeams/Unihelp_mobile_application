@@ -9,7 +9,7 @@ import { favoriteSticker, fetchFavoriteStickers } from '../services/stickers';
 import { cacheReceivedSticker, saveLocalSticker } from '../services/localStickers';
 import { useTheme } from '../theme/ThemeContext';
 
-export default function StickerMessage({ message, isMine, onLongPress }) {
+export default function StickerMessage({ message, isMine, onLongPress, onDelete }) {
   const { colors } = useTheme();
   const { user } = useAuth();
   const router = useRouter();
@@ -132,6 +132,7 @@ export default function StickerMessage({ message, isMine, onLongPress }) {
           </View>
           {!sticker.contentHash ? <StickerAction icon={favorite ? 'heart-dislike-outline' : 'heart-outline'} label={favorite ? 'Remove from favorites' : 'Add to favorites'} color={colors.textPrimary} disabled={updatingFavorite} onPress={toggleFavorite} /> : null}
           <StickerAction icon="download-outline" label={savingSticker ? 'Saving sticker…' : 'Save to my stickers'} color={colors.textPrimary} disabled={savingSticker} onPress={saveSticker} />
+          {mine && onDelete ? <StickerAction icon="trash-outline" label="Delete from chat" color={colors.error} onPress={() => { setActionsOpen(false); onDelete(message); }} /> : null}
           {mine ? <StickerAction icon="create-outline" label="Edit sticker" color={colors.textPrimary} onPress={() => { setActionsOpen(false); router.navigate({ pathname: '/stickers/create', params: { stickerId: sticker.id } }); }} /> : null}
           <StickerAction icon="close-outline" label="Cancel" color={colors.textSecondary} onPress={() => setActionsOpen(false)} />
         </View>
