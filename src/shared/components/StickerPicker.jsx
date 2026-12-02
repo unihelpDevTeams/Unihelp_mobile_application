@@ -8,10 +8,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import { EMOJI_CATEGORIES } from '../data/emojis';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../../context/AuthContext';
@@ -29,10 +32,14 @@ import { useTheme } from '../theme/ThemeContext';
 import { useThemeStyles } from '../theme/createStyles';
 
 const COLUMNS = 4;
+const EMOJI_COLUMNS = 8;
 const GRID_GAP = 10;
 const FALLBACK_CELL = 70;
 const TOAST_DURATION_MS = 3000;
 const HEART_ACTIVE = '#FF4D6D';
+const RECENT_EMOJIS_KEY = '@unihelp_recent_emojis';
+const MAX_RECENT_EMOJIS = 16;
+const GIPHY_API_KEY = process.env.EXPO_PUBLIC_GIPHY_API_KEY || '';
 
 const TABS = [
   { key: 'mine', label: 'Mine', icon: 'person-outline' },
@@ -96,13 +103,29 @@ const StickerCell = memo(function StickerCell({
 /* Picker                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export default function StickerPicker({ visible, onClose, onSelect }) {
+export default function StickerPicker({
+  visible,
+  onClose,
+  onSelect,
+  onSelectEmoji,
+  onBackspace,
+  onSelectGif,
+  initialMode = 'emoji',
+}) {
   const { user } = useAuth();
   const { colors } = useTheme();
   const styles = useThemeStyles(createStyles);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+
+  const [mode, setMode] = useState(initialMode); // 'emoji' | 'gif' | 'stickers'
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [recentEmojis, setRecentEmojis] = useState([]);
+  const [gifs, setGifs] = useState([]);
+  const [gifsLoading, setGifsLoading] = useState(false);
+  const [gifsError, setGifsError] = useState('');
 
   const [tab, setTab] = useState('mine'); // 'mine' | 'recent' | 'favorites' | 'packs' | 'pack'
   const [selectedPackId, setSelectedPackId] = useState('');
@@ -137,10 +160,18 @@ export default function StickerPicker({ visible, onClose, onSelect }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Reset transient UI when the sheet closes so it always opens on "Mine".
+  // Reset transient UI when the sheet closes so it always opens cleanly.
   useEffect(() => {
     if (visible) {
       selectingRef.current = false;
+      setMode(initialMode);
+      AsyncStorage.getItem(RECENT_EMOJIS_KEY)
+        .then((raw) => {
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setRecentEmojis(parsed);
+        })
+        .catch(() => {});
       return;
     }
     setTab('mine');
@@ -148,7 +179,56 @@ export default function StickerPicker({ visible, onClose, onSelect }) {
     setPanel(null);
     setToast(null);
     setDeleting(false);
-  }, [visible]);
+    setSearchOpen(false);
+    setSearchQuery('');
+  }, [initialMode, visible]);
+
+  // Fetch trending or searched GIFs when in GIF mode.
+  useEffect(() => {
+    if (!visible || mode !== 'gif') return undefined;
+    if (!GIPHY_API_KEY) {
+      setGifs([]);
+      setGifsError('Add EXPO_PUBLIC_GIPHY_API_KEY in .env (free at developers.giphy.com) to search & send GIFs.');
+      return undefined;
+    }
+    let cancelled = false;
+    const trimmed = searchQuery.trim();
+    const endpoint = trimmed
+      ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(GIPHY_API_KEY)}&q=${encodeURIComponent(trimmed)}&limit=24&rating=pg-13`
+      : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(GIPHY_API_KEY)}&limit=24&rating=pg-13`;
+
+    setGifsLoading(true);
+    setGifsError('');
+    const timer = setTimeout(() => {
+      fetch(endpoint)
+        .then((res) => res.json())
+        .then((json) => {
+          if (cancelled) return;
+          const items = Array.isArray(json?.data) ? json.data : [];
+          setGifs(
+            items.map((g) => ({
+              id: g.id,
+              title: g.title || 'GIF',
+              url: g.images?.fixed_height?.url || g.images?.original?.url || '',
+              previewUrl: g.images?.fixed_height_small?.url || g.images?.fixed_height?.url || '',
+              width: Number(g.images?.fixed_height?.width || 200),
+              height: Number(g.images?.fixed_height?.height || 200),
+            })).filter((g) => g.url)
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setGifsError('Could not load GIFs. Check your connection.');
+        })
+        .finally(() => {
+          if (!cancelled) setGifsLoading(false);
+        });
+    }, trimmed ? 300 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mode, searchQuery, visible]);
 
   // Packs: fetched once per open (and on retry), not on every tab switch.
   useEffect(() => {
@@ -521,48 +601,244 @@ export default function StickerPicker({ visible, onClose, onSelect }) {
     );
   };
 
+  const handleEmojiSelect = useCallback((emojiChar) => {
+    onSelectEmoji?.(emojiChar);
+    setRecentEmojis((prev) => {
+      const next = [emojiChar, ...prev.filter((e) => e !== emojiChar)].slice(0, MAX_RECENT_EMOJIS);
+      AsyncStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, [onSelectEmoji]);
+
+  const filteredEmojiSections = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      const sections = [];
+      if (recentEmojis.length) {
+        sections.push({
+          key: 'recents',
+          title: 'Recents',
+          data: recentEmojis.map((char) => ({ char, name: char })),
+        });
+      }
+      return [...sections, ...EMOJI_CATEGORIES];
+    }
+    const matches = [];
+    for (const cat of EMOJI_CATEGORIES) {
+      for (const item of cat.data) {
+        if (item.name.toLowerCase().includes(q) || item.char.includes(q)) {
+          matches.push(item);
+        }
+      }
+    }
+    return matches.length ? [{ key: 'search', title: 'Search Results', data: matches }] : [];
+  }, [recentEmojis, searchQuery]);
+
+  const emojiCellSize = gridWidth > 0 ? Math.floor(gridWidth / EMOJI_COLUMNS) : 42;
+
+  const renderEmojiPicker = () => (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={styles.emojiScrollContent}
+    >
+      {filteredEmojiSections.length === 0 ? (
+        <View style={styles.center}>
+          <Text style={styles.emptyTitle}>No emojis found</Text>
+        </View>
+      ) : (
+        filteredEmojiSections.map((section) => (
+          <View key={section.key} style={styles.emojiSection}>
+            <Text style={styles.emojiSectionTitle}>{section.title}</Text>
+            <View style={styles.emojiGrid}>
+              {section.data.map((item, idx) => (
+                <Pressable
+                  key={`${section.key}-${item.char}-${idx}`}
+                  onPress={() => handleEmojiSelect(item.char)}
+                  style={({ pressed }) => [
+                    styles.emojiCell,
+                    { width: emojiCellSize, height: emojiCellSize },
+                    pressed && styles.emojiCellPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.name}
+                >
+                  <Text style={styles.emojiChar}>{item.char}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
+
+  const renderGifPicker = () => {
+    if (gifsLoading) {
+      return (
+        <View style={styles.center}>
+          <ActivityIndicator size="small" color={colors.brand} />
+          <Text style={styles.statusText}>Loading GIFs...</Text>
+        </View>
+      );
+    }
+    if (gifsError) {
+      return (
+        <View style={styles.center}>
+          <Ionicons name="film-outline" size={32} color={colors.textSecondary} />
+          <Text style={styles.emptyText}>{gifsError}</Text>
+        </View>
+      );
+    }
+    if (!gifs.length) {
+      return (
+        <View style={styles.center}>
+          <Text style={styles.emptyTitle}>No GIFs found</Text>
+        </View>
+      );
+    }
+    return (
+      <FlatList
+        data={gifs}
+        keyExtractor={(item) => item.id}
+        numColumns={2}
+        columnWrapperStyle={styles.gifRow}
+        contentContainerStyle={styles.gifGrid}
+        showsVerticalScrollIndicator={false}
+        renderItem={({ item }) => (
+          <Pressable
+            style={({ pressed }) => [styles.gifCell, pressed && styles.stickerPressed]}
+            onPress={() => {
+              onSelectGif?.(item);
+              onClose?.();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={item.title || 'Send GIF'}
+          >
+            <Image source={{ uri: item.previewUrl || item.url }} style={styles.gifImage} resizeMode="cover" />
+          </Pressable>
+        )}
+      />
+    );
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close sticker picker" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close picker" />
 
         <View style={[styles.sheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 12) }]}>
           <View style={styles.handle} />
 
-          <View style={styles.header}>
-            <Text style={styles.title}>Stickers</Text>
+          {/* WhatsApp-style top mode bar: Search | [Emoji | GIF | Stickers] | Backspace */}
+          <View style={styles.modeBar}>
             <Pressable
-              style={({ pressed }) => [styles.closeButton, pressed && styles.closeButtonPressed]}
+              onPress={() => {
+                setSearchOpen((prev) => {
+                  if (prev) setSearchQuery('');
+                  return !prev;
+                });
+              }}
+              style={({ pressed }) => [styles.modeIconBtn, searchOpen && styles.modeIconBtnActive, pressed && styles.closeButtonPressed]}
               accessibilityRole="button"
-              accessibilityLabel="Close sticker picker"
-              onPress={onClose}
+              accessibilityLabel="Search"
               hitSlop={8}
             >
-              <Ionicons name="close" size={20} color={colors.textPrimary} />
+              <Ionicons name="search" size={20} color={searchOpen ? colors.brand : colors.textSecondary} />
+            </Pressable>
+
+            <View style={styles.modeSwitcher}>
+              <Pressable
+                onPress={() => { setMode('emoji'); setSearchOpen(false); setSearchQuery(''); }}
+                style={[styles.modeTab, mode === 'emoji' && styles.modeTabActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: mode === 'emoji' }}
+                accessibilityLabel="Emoji"
+              >
+                <Ionicons name={mode === 'emoji' ? 'happy' : 'happy-outline'} size={20} color={mode === 'emoji' ? colors.textPrimary : colors.textSecondary} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => { setMode('gif'); setSearchOpen(false); setSearchQuery(''); }}
+                style={[styles.modeTab, mode === 'gif' && styles.modeTabActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: mode === 'gif' }}
+                accessibilityLabel="GIF"
+              >
+                <Text style={[styles.gifBadgeText, mode === 'gif' && styles.gifBadgeTextActive]}>GIF</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => { setMode('stickers'); setSearchOpen(false); setSearchQuery(''); }}
+                style={[styles.modeTab, mode === 'stickers' && styles.modeTabActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: mode === 'stickers' }}
+                accessibilityLabel="Stickers"
+              >
+                <Ionicons name={mode === 'stickers' ? 'albums' : 'albums-outline'} size={19} color={mode === 'stickers' ? colors.textPrimary : colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                if (mode === 'emoji' && onBackspace) {
+                  onBackspace();
+                } else {
+                  onClose?.();
+                }
+              }}
+              style={({ pressed }) => [styles.modeIconBtn, pressed && styles.closeButtonPressed]}
+              accessibilityRole="button"
+              accessibilityLabel={mode === 'emoji' ? 'Backspace' : 'Close'}
+              hitSlop={8}
+            >
+              <Ionicons name={mode === 'emoji' ? 'backspace-outline' : 'close'} size={21} color={colors.textSecondary} />
             </Pressable>
           </View>
 
-          <View style={styles.tabsWrap}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-              {TABS.map(({ key, label, icon }) => {
-                const active = activeTab === key;
-                return (
-                  <Pressable
-                    key={key}
-                    onPress={() => { setSelectedPackId(''); setTab(key); }}
-                    style={[styles.tab, active && styles.tabActive]}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                  >
-                    <Ionicons name={icon} size={14} color={active ? colors.onBrand : colors.textSecondary} />
-                    <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
+          {searchOpen && mode !== 'stickers' ? (
+            <View style={styles.searchBarWrap}>
+              <Ionicons name="search" size={16} color={colors.textSecondary} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={mode === 'gif' ? 'Search GIFs...' : 'Search emojis...'}
+                placeholderTextColor={colors.textSecondary}
+                style={styles.searchInput}
+                autoFocus
+                returnKeyType="search"
+              />
+              {searchQuery ? (
+                <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                  <Ionicons name="close-circle" size={16} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
-          {tab === 'pack' ? (
+          {mode === 'stickers' ? (
+            <View style={styles.tabsWrap}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+                {TABS.map(({ key, label, icon }) => {
+                  const active = activeTab === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => { setSelectedPackId(''); setTab(key); }}
+                      style={[styles.tab, active && styles.tabActive]}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Ionicons name={icon} size={14} color={active ? colors.onBrand : colors.textSecondary} />
+                      <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          {mode === 'stickers' && tab === 'pack' ? (
             <View style={styles.packHeader}>
               <Pressable
                 accessibilityRole="button"
@@ -577,7 +853,13 @@ export default function StickerPicker({ visible, onClose, onSelect }) {
           ) : null}
 
           <View style={styles.content} onLayout={(event) => setGridWidth(event.nativeEvent.layout.width)}>
-            {tab === 'packs' ? renderPacks() : renderGrid()}
+            {mode === 'emoji'
+              ? renderEmojiPicker()
+              : mode === 'gif'
+                ? renderGifPicker()
+                : tab === 'packs'
+                  ? renderPacks()
+                  : renderGrid()}
           </View>
 
           <Pressable
@@ -853,4 +1135,111 @@ const createStyles = (c, s, r) => ({
   confirmDelete: { backgroundColor: c.error },
   confirmDeletePressed: { opacity: 0.85 },
   confirmDeleteText: { color: '#FFFFFF', fontWeight: '800' },
+
+  modeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: s.md,
+    paddingBottom: s.sm,
+  },
+  modeIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeIconBtnActive: {
+    backgroundColor: c.surfaceSecondary,
+  },
+  modeSwitcher: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: c.surfaceSecondary,
+    borderRadius: r.full,
+    padding: 3,
+    gap: 2,
+  },
+  modeTab: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: r.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeTabActive: {
+    backgroundColor: c.surface,
+  },
+  gifBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: c.textSecondary,
+    letterSpacing: 0.5,
+  },
+  gifBadgeTextActive: {
+    color: c.textPrimary,
+  },
+  searchBarWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: s.md,
+    marginBottom: s.sm,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: r.full,
+    backgroundColor: c.surfaceSecondary,
+  },
+  searchInput: {
+    flex: 1,
+    color: c.textPrimary,
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  emojiScrollContent: {
+    paddingBottom: s.md,
+  },
+  emojiSection: {
+    marginBottom: s.md,
+  },
+  emojiSectionTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: c.textSecondary,
+    marginBottom: 6,
+  },
+  emojiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  emojiCell: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+  },
+  emojiCellPressed: {
+    backgroundColor: c.surfaceSecondary,
+  },
+  emojiChar: {
+    fontSize: 26,
+  },
+  gifGrid: {
+    gap: 8,
+    paddingBottom: s.md,
+  },
+  gifRow: {
+    gap: 8,
+  },
+  gifCell: {
+    flex: 1,
+    height: 120,
+    borderRadius: r.lg,
+    overflow: 'hidden',
+    backgroundColor: c.surfaceSecondary,
+  },
+  gifImage: {
+    width: '100%',
+    height: '100%',
+  },
 });

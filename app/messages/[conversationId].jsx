@@ -3956,7 +3956,17 @@ function ConversationScreen({ conversationId }) {
           ) : null}
         </KeyboardAvoidingView>
 
-        <StickerPicker visible={stickerPickerVisible} onClose={() => setStickerPickerVisible(false)} onSelect={sendSticker} />
+        <StickerPicker
+          visible={stickerPickerVisible}
+          onClose={() => setStickerPickerVisible(false)}
+          onSelect={sendSticker}
+          onSelectEmoji={(emoji) => handleDraftChange(`${draft || ''}${emoji}`)}
+          onBackspace={() => {
+            const chars = Array.from(draft || '');
+            chars.pop();
+            handleDraftChange(chars.join(''));
+          }}
+        />
         <Modal visible={attachmentMenuVisible} transparent animationType="fade" onRequestClose={() => setAttachmentMenuVisible(false)}>
           <View style={styles.modalOverlay}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setAttachmentMenuVisible(false)} />
