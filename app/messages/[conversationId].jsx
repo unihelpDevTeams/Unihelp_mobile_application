@@ -123,7 +123,7 @@ const putCache = (map, key, value) => {
 };
 
 const STATUS_RANK = { failed: 0, sending: 0, sent: 1, delivered: 2, read: 3 };
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '😮'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '🙏', '🔥'];
 const QUICK_STARTERS = ['Hi 👋', 'Hey! How are you?', 'Are you in my class?'];
 const APPEARANCE_FONT_SIZES = [14, 15.5, 17];
 
@@ -619,7 +619,7 @@ const createStyles = (c) => ({
   motionTileSelected: { backgroundColor: c.brand, borderColor: c.brand },
   motionName: { color: c.textPrimary, fontSize: 10.5, fontWeight: '800', textAlign: 'center' },
   motionNameSelected: { color: c.onBrand },
-  sheetReactions: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: c.surfaceSecondary, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 8 },
+  sheetReactions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 2, backgroundColor: c.surfaceSecondary, borderRadius: 18, paddingHorizontal: 6, paddingVertical: 6, marginBottom: 8 },
   sheetReactionBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   sheetReactionBtnActive: { backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.brand },
   sheetReactionEmoji: { fontSize: 24 },
@@ -1717,6 +1717,7 @@ function ConversationScreen({ conversationId }) {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [typingName, setTypingName] = useState('');
   const [stickerPickerVisible, setStickerPickerVisible] = useState(false);
+  const [reactionPickerMessage, setReactionPickerMessage] = useState(null);
   const [friendRequestVisible, setFriendRequestVisible] = useState(false);
   const [showOptionsSheet, setShowOptionsSheet] = useState(false);
   const [bubbleCustomizerVisible, setBubbleCustomizerVisible] = useState(false);
@@ -3569,6 +3570,14 @@ function ConversationScreen({ conversationId }) {
                 </Pressable>
               );
             })}
+            <Pressable
+              style={styles.sheetReactionBtn}
+              onPress={() => { const target = m; closeSheet(); setReactionPickerMessage(target); }}
+              accessibilityRole="button"
+              accessibilityLabel="Choose another reaction"
+            >
+              <Ionicons name="add-circle-outline" size={25} color={colors.textSecondary} />
+            </Pressable>
           </View>
         ) : null}
         <Text style={styles.sheetPreview} numberOfLines={2}>{previewOf(m)}</Text>
@@ -3995,6 +4004,17 @@ function ConversationScreen({ conversationId }) {
           onComposerChange={handleDraftChange}
           composerDisabled={!canSubmit}
           onComposerSend={() => { setStickerPickerVisible(false); send(); }}
+        />
+        <StickerPicker
+          visible={Boolean(reactionPickerMessage)}
+          onClose={() => setReactionPickerMessage(null)}
+          initialMode="emoji"
+          emojiOnly
+          onSelectEmoji={(emoji) => {
+            const target = reactionPickerMessage;
+            setReactionPickerMessage(null);
+            if (target) toggleReaction(target, emoji);
+          }}
         />
         <Modal visible={attachmentMenuVisible} transparent animationType="fade" onRequestClose={() => setAttachmentMenuVisible(false)}>
           <View style={styles.modalOverlay}>

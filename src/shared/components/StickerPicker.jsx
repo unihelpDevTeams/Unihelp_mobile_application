@@ -111,6 +111,7 @@ export default function StickerPicker({
   onBackspace,
   onSelectGif,
   initialMode = 'emoji',
+  emojiOnly = false,
   composerValue,
   onComposerChange,
   onComposerSend,
@@ -169,7 +170,7 @@ export default function StickerPicker({
   useEffect(() => {
     if (visible) {
       selectingRef.current = false;
-      setMode(initialMode);
+      setMode(emojiOnly ? 'emoji' : initialMode);
       AsyncStorage.getItem(RECENT_EMOJIS_KEY)
         .then((raw) => {
           if (!raw) return;
@@ -186,7 +187,7 @@ export default function StickerPicker({
     setDeleting(false);
     setSearchOpen(false);
     setSearchQuery('');
-  }, [initialMode, visible]);
+  }, [emojiOnly, initialMode, visible]);
 
   // Fetch trending or searched GIFs when in GIF mode.
   useEffect(() => {
@@ -775,7 +776,7 @@ export default function StickerPicker({
               <Ionicons name="search" size={20} color={searchOpen ? colors.brand : colors.textSecondary} />
             </Pressable>
 
-            <View style={styles.modeSwitcher}>
+            {emojiOnly ? <View style={styles.emojiOnlyTitle}><Ionicons name="happy" size={20} color={colors.textPrimary} /><Text style={styles.emojiOnlyTitleText}>Choose a reaction</Text></View> : <View style={styles.modeSwitcher}>
               <Pressable
                 onPress={() => { setMode('emoji'); setSearchOpen(false); setSearchQuery(''); }}
                 style={[styles.modeTab, mode === 'emoji' && styles.modeTabActive]}
@@ -805,11 +806,11 @@ export default function StickerPicker({
               >
                 <Ionicons name={mode === 'stickers' ? 'albums' : 'albums-outline'} size={19} color={mode === 'stickers' ? colors.textPrimary : colors.textSecondary} />
               </Pressable>
-            </View>
+            </View>}
 
             <Pressable
               onPress={() => {
-                if (mode === 'emoji' && onBackspace) {
+                if (mode === 'emoji' && onBackspace && !emojiOnly) {
                   onBackspace();
                 } else {
                   onClose?.();
@@ -817,10 +818,10 @@ export default function StickerPicker({
               }}
               style={({ pressed }) => [styles.modeIconBtn, pressed && styles.closeButtonPressed]}
               accessibilityRole="button"
-              accessibilityLabel={mode === 'emoji' ? 'Backspace' : 'Close'}
+              accessibilityLabel={mode === 'emoji' && onBackspace && !emojiOnly ? 'Backspace' : 'Close'}
               hitSlop={8}
             >
-              <Ionicons name={mode === 'emoji' ? 'backspace-outline' : 'close'} size={21} color={colors.textSecondary} />
+              <Ionicons name={mode === 'emoji' && onBackspace && !emojiOnly ? 'backspace-outline' : 'close'} size={21} color={colors.textSecondary} />
             </Pressable>
           </View>
 
@@ -1200,6 +1201,8 @@ const createStyles = (c, s, r) => ({
     paddingHorizontal: s.md,
     paddingBottom: s.sm,
   },
+  emojiOnlyTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  emojiOnlyTitleText: { color: c.textPrimary, fontSize: 14, fontWeight: '800' },
   modeIconBtn: {
     width: 36,
     height: 36,

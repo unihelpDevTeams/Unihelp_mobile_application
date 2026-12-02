@@ -746,7 +746,10 @@ export const startConversation = async (currentUser, otherUser, profile) => {
 };
 
 export const sendDirectMessage = async (conversation, user, profile, payload) => {
-  const allowed = await canSendDirectMessage(conversation, user.uid);
+  // Group DMs already have membership enforced by the chat API. The friendship
+  // gate applies only to one-to-one conversations.
+  const isGroupDm = conversation?.type === 'group' || conversation?.isGroup === true || (Array.isArray(conversation?.memberIds) && conversation.memberIds.length > 2);
+  const allowed = isGroupDm ? conversation.memberIds.includes(user.uid) : await canSendDirectMessage(conversation, user.uid);
   if (!allowed) {
     const otherUid = conversation?.memberIds?.find((id) => id !== user.uid);
     if (otherUid) {

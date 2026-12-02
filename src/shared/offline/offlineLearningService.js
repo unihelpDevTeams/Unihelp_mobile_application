@@ -406,14 +406,16 @@ export async function saveResourceForOffline({ resourceType, resourceId, resourc
   }
 }
 
-export async function saveCbtPaperForOffline(course = {}) {
+export async function saveCbtPaperForOffline(course = {}, options = {}) {
   const uid = getCurrentUid();
   const id = String(course.id || '');
   if (!uid) throw new Error('Please sign in to save a CBT paper offline.');
   if (!id) throw new Error('This CBT paper is missing an identifier.');
 
-  const existing = await getDownloadRecord('cbt', id);
-  if (existing?.status === 'downloaded') return existing;
+  const requestedCount = Number(options.questionCount);
+  const countQuery = Number.isInteger(requestedCount) && requestedCount > 0
+    ? `?count=${encodeURIComponent(requestedCount)}`
+    : '';
 
   await setDownloadState('cbt', id, {
     userId: uid,
@@ -423,7 +425,7 @@ export async function saveCbtPaperForOffline(course = {}) {
   });
 
   try {
-    const result = await getJson(`/api/cbt/offline/${encodeURIComponent(id)}`);
+    const result = await getJson(`/api/cbt/offline/${encodeURIComponent(id)}${countQuery}`);
     const paper = result?.paper;
     if (!result?.success || !Array.isArray(paper?.questions) || !paper.questions.length) {
       throw new Error('This CBT paper could not be prepared for offline study.');

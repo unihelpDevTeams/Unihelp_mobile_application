@@ -633,6 +633,8 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
   const [savingCourseId, setSavingCourseId] = useState(null);
   const [savingOfflineCourseId, setSavingOfflineCourseId] = useState(null);
   const [downloadedCourseIds, setDownloadedCourseIds] = useState(new Set());
+  const [offlineSaveCourse, setOfflineSaveCourse] = useState(null);
+  const [offlineQuestionCount, setOfflineQuestionCount] = useState('20');
 
   // Setup
   const [setupCourse, setSetupCourse] = useState(null);
@@ -1023,24 +1025,41 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
     }
   };
 
-  const downloadCourse = async (course) => {
+  const downloadCourse = async (course, questionCount = offlineQuestionCount) => {
     const id = String(course.id);
-    if (savingOfflineCourseId || downloadedCourseIds.has(id)) return;
+    if (savingOfflineCourseId) return;
     if (!isPremiumActive(profile)) {
       setDialog({ icon: 'star-outline', iconColor: T.amber, title: 'Premium required', message: 'Offline CBT papers are available with UniHelp Premium.', actions: [{ key: 'close', label: 'Close', onPress: closeDialog }] });
       return;
     }
     setSavingOfflineCourseId(id);
     try {
-      await saveCbtPaperForOffline(course);
+      const count = Math.max(1, Math.min(course.question_count || 1, parseInt(questionCount, 10) || 0));
+      if (!count) throw new Error('Enter how many questions to save.');
+      await saveCbtPaperForOffline(course, { questionCount: count });
       await refreshOfflinePapers();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setDialog({ icon: 'cloud-done-outline', iconColor: T.green, title: 'Paper saved offline', message: 'You can now start and submit this CBT paper without an internet connection.', actions: [{ key: 'ok', label: 'OK', variant: 'primary', onPress: closeDialog }] });
+      setDialog({ icon: 'cloud-done-outline', iconColor: T.green, title: 'Questions saved offline', message: `${count} random questions from ${course.code || course.title} are ready for offline study.`, actions: [{ key: 'ok', label: 'OK', variant: 'primary', onPress: closeDialog }] });
     } catch (error) {
       setDialog({ icon: 'alert-circle-outline', iconColor: T.rose, title: 'Could not save paper', message: error?.message || 'Please try again.', actions: [{ key: 'close', label: 'Close', onPress: closeDialog }] });
     } finally {
       setSavingOfflineCourseId(null);
     }
+  };
+
+  const openOfflineSave = (course) => {
+    setOfflineSaveCourse(course);
+    setOfflineQuestionCount(String(Math.min(20, course?.question_count || 20)));
+  };
+
+  const confirmOfflineSave = () => {
+    if (!offlineSaveCourse) return;
+    const count = parseInt(offlineQuestionCount, 10);
+    const maxCount = Math.min(offlineSaveCourse.question_count || 0, 500);
+    if (!Number.isInteger(count) || count < 1 || count > maxCount) return;
+    const course = offlineSaveCourse;
+    setOfflineSaveCourse(null);
+    downloadCourse(course, String(count));
   };
 
   const changeQuantity = (value) => {
@@ -1688,7 +1707,7 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
                 best={bestByCourse[item.id] ?? bestByCourse[item.title]}
                 onPress={beginSetup}
                 onToggleSaved={toggleSavedCourse}
-                onDownload={downloadCourse}
+                onDownload={openOfflineSave}
                 saved={savedCourseIds.has(String(item.id))}
                 downloaded={downloadedCourseIds.has(String(item.id))}
                 saving={savingCourseId === String(item.id)}
@@ -1724,6 +1743,50 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
                 ))}
                 <TouchableOpacity style={s.primaryBtn} onPress={() => setShowFilters(false)}><Ionicons name="checkmark" size={18} color={T.white} /><Text style={s.primaryBtnText}>Show {filteredCourses.length} papers</Text></TouchableOpacity>
               </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+        <Modal
+          visible={Boolean(offlineSaveCourse)}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setOfflineSaveCourse(null)}
+          statusBarTranslucent
+        >
+          <Pressable style={s.dialogBackdrop} onPress={() => setOfflineSaveCourse(null)}>
+            <Pressable onPress={() => {}} style={{ width: '90%', maxWidth: 380, backgroundColor: T.card, borderRadius: 24, padding: 22 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: T.greenTint, alignItems: 'center', justifyContent: 'center', marginRight: 12 }}>
+                  <Ionicons name="cloud-download-outline" size={22} color={T.green} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.dialogTitle}>Save questions offline</Text>
+                  <Text style={s.dialogMessage} numberOfLines={1}>{offlineSaveCourse?.code || offlineSaveCourse?.title}</Text>
+                </View>
+              </View>
+              <Text style={[s.dialogMessage, { marginBottom: 14 }]}>Choose how many random questions to keep on your device. You can change this later.</Text>
+              <Text style={s.fieldLabel}>Number of questions</Text>
+              <TextInput
+                style={[s.fieldInput, { marginBottom: 10 }]}
+                value={offlineQuestionCount}
+                onChangeText={(value) => setOfflineQuestionCount(digitsOnly(value))}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                autoFocus
+              />
+              <Text style={s.fieldHint}>Available: {offlineSaveCourse?.question_count || 0} questions (maximum 500 offline)</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
+                <TouchableOpacity onPress={() => setOfflineSaveCourse(null)} style={[s.dialogBtn, { backgroundColor: T.chip }]}>
+                  <Text style={[s.dialogBtnText, { color: T.textSecondary }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={confirmOfflineSave}
+                  disabled={!offlineSaveCourse || !Number.isInteger(parseInt(offlineQuestionCount, 10)) || parseInt(offlineQuestionCount, 10) < 1 || parseInt(offlineQuestionCount, 10) > Math.min(offlineSaveCourse?.question_count || 0, 500)}
+                  style={[s.dialogBtn, { backgroundColor: T.indigo, opacity: (!offlineSaveCourse || parseInt(offlineQuestionCount, 10) < 1 || parseInt(offlineQuestionCount, 10) > Math.min(offlineSaveCourse?.question_count || 0, 500)) ? 0.5 : 1 }]}
+                >
+                  <Text style={[s.dialogBtnText, { color: T.white }]}>Save</Text>
+                </TouchableOpacity>
+              </View>
             </Pressable>
           </Pressable>
         </Modal>

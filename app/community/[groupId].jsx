@@ -136,7 +136,7 @@ import {
 /* -------------------------------------------------------------------------- */
 
 const CATEGORIES = ['Academics', 'Career', 'Health', 'Social', 'Tech', 'Other'];
-const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🔥'];
 const SWIPE_REPLY_MAX = 88;
 const SWIPE_REPLY_THRESHOLD = 56;
 const NEAR_BOTTOM_PX = 140;
@@ -779,7 +779,7 @@ const createStyles = (c) => ({
   reactorAvatarText: { color: c.brandDark, fontWeight: '800', fontSize: 13 },
   reactorName: { flex: 1, color: c.textPrimary, fontSize: 14, fontWeight: '700' },
   reactorEmojis: { color: c.textSecondary, fontSize: 16 },
-  sheetReactions: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: c.surfaceSecondary, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 6, marginBottom: 8 },
+  sheetReactions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 2, backgroundColor: c.surfaceSecondary, borderRadius: 18, paddingHorizontal: 6, paddingVertical: 6, marginBottom: 8 },
   sheetReactionBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   sheetReactionBtnActive: { backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.brand },
   sheetReactionEmoji: { fontSize: 24 },
@@ -1384,6 +1384,7 @@ function GroupDetailScreen({ groupId }) {
   const [chatAttachment, setChatAttachment] = useState(null);
   const [chatUploading, setChatUploading] = useState(false);
   const [stickerPickerVisible, setStickerPickerVisible] = useState(false);
+  const [reactionPickerMessage, setReactionPickerMessage] = useState(null);
   const [replyTo, setReplyTo] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [editText, setEditText] = useState('');
@@ -3945,6 +3946,17 @@ function GroupDetailScreen({ groupId }) {
             composerDisabled={!canSubmit}
             onComposerSend={() => { setStickerPickerVisible(false); send(); }}
           />
+          <StickerPicker
+            visible={Boolean(reactionPickerMessage)}
+            onClose={() => setReactionPickerMessage(null)}
+            initialMode="emoji"
+            emojiOnly
+            onSelectEmoji={(emoji) => {
+              const target = reactionPickerMessage;
+              setReactionPickerMessage(null);
+              if (target) toggleReaction(target, emoji);
+            }}
+          />
           <Modal visible={Boolean(viewerMedia)} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setViewerMedia(null)}>
             <GroupMediaViewer media={viewerMedia} onClose={() => setViewerMedia(null)} />
           </Modal>
@@ -4116,6 +4128,14 @@ function GroupDetailScreen({ groupId }) {
                     </Pressable>
                   );
                 })}
+                <Pressable
+                  style={styles.sheetReactionBtn}
+                  onPress={() => { const target = am; setActiveMessage(null); setReactionPickerMessage(target); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Choose another reaction"
+                >
+                  <Ionicons name="add-circle-outline" size={25} color={colors.textSecondary} />
+                </Pressable>
               </View>
             ) : null}
 

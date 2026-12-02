@@ -38,6 +38,7 @@ import { deleteJson, getJson, postJson, putJson, uploadFeatureMedia } from '../.
 import { buildContentShareUrl, shareContent } from '../../utils/share';
 import { useAuth } from '../../context/AuthContext';
 import { isPremiumActive } from '../../src/shared/services/premium';
+import { sendDirectMessage, sendGroupMessage } from '../../src/shared/services/community';
 import {
   acceptFriendRequest,
   declineFriendRequest,
@@ -49,7 +50,7 @@ import {
   removeFriend,
   sendFriendRequest,
 } from '../../src/shared/services/friendships';
-import { fetchStudentListings } from '../../src/shared/services/firestore';
+import { fetchConversations, fetchStudentListings, fetchUserGroups } from '../../src/shared/services/firestore';
 
 const PRESET_COLORS = {
   indigo: '#4F46E5',
@@ -73,6 +74,14 @@ const TYPE_FILTERS = [['all', 'All'], ['text', 'Text'], ['image', 'Photos'], ['v
 const SORT_FILTERS = [['smart', 'For you'], ['latest', 'Latest'], ['oldest', 'Oldest first'], ['popular', 'Popular']];
 const TIME_FILTERS = [['all', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month']];
 const labelOf = (list, value) => list.find(([v]) => v === value)?.[1] || value;
+
+const conversationName = (conversation, uid) => {
+  const otherIds = (conversation?.memberIds || []).filter((id) => id !== uid);
+  const names = otherIds.map((id) => conversation?.memberInfo?.[id]?.name || conversation?.memberInfo?.[id]?.displayName || conversation?.memberInfo?.[id]?.username).filter(Boolean);
+  if (conversation?.title) return conversation.title;
+  if (names.length > 1) return `${names[0]} + ${names.length - 1}`;
+  return names[0] || 'Conversation';
+};
 
 // Pagination / freshness settings.
 const PAGE_SIZE = 20;
@@ -688,6 +697,13 @@ export default function NewsFeedPage() {
   const [managePost, setManagePost] = useState(null);
   const [profilePreview, setProfilePreview] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
+  const [postShare, setPostShare] = useState(null);
+  const [postShareConversations, setPostShareConversations] = useState([]);
+  const [postShareSearch, setPostShareSearch] = useState('');
+  const [postShareLoading, setPostShareLoading] = useState(false);
+  const [postShareBusy, setPostShareBusy] = useState('');
+  const [postShareGroups, setPostShareGroups] = useState([]);
+  const [postShareMode, setPostShareMode] = useState('chats');
   const [profileRelationship, setProfileRelationship] = useState({ state: RELATIONSHIP.NONE });
   const [relationshipBusy, setRelationshipBusy] = useState(false);
   const [postAudience, setPostAudience] = useState('friends');
@@ -1558,13 +1574,70 @@ export default function NewsFeedPage() {
   };
 
   const sharePost = useCallback(async (item) => {
+    if (!item?.id || !currentUid) return;
     setManagePost(null);
+    setPostShare(item);
+    setPostShareSearch('');
+    setPostShareMode('chats');
+    setPostShareLoading(true);
+    try {
+      const [conversations, groups] = await Promise.all([fetchConversations(currentUid), fetchUserGroups(currentUid)]);
+      setPostShareConversations(conversations.filter((conversation) => conversation.memberIds?.includes(currentUid)));
+      setPostShareGroups(groups.filter((group) => group?.groupId || group?.id));
+    } catch (error) {
+      setPostShare(null);
+      Alert.alert('Could not load chats', error?.message || 'Please try again.');
+    } finally {
+      setPostShareLoading(false);
+    }
+  }, [currentUid]);
+
+  const sendSharedPostToGroup = useCallback(async (group) => {
+    if (!postShare || postShareBusy) return;
+    const groupId = group?.groupId || group?.id;
+    if (!groupId) return;
+    setPostShareBusy(`group:${groupId}`);
+    try {
+      await sendGroupMessage(groupId, user, profile || {}, {
+        type: 'text',
+        text: `${postShare.authorName || 'A UniHelp student'} shared a post with the group:\n${postShare.content || 'View this post on UniHelp.'}\n\n${buildContentShareUrl('post', postShare.id)}`,
+      });
+      setPostShare(null);
+      showToast(`Post sent to ${group.name || 'group'}`, { icon: 'paper-plane' });
+    } catch (error) {
+      Alert.alert('Could not send post', error?.message || 'Please try again.');
+    } finally {
+      setPostShareBusy('');
+    }
+  }, [postShare, postShareBusy, profile, showToast, user]);
+
+  const sharePostOutsideApp = useCallback(async () => {
+    if (!postShare) return;
     await shareContent({
-      title: `${item.authorName || 'UniHelp student'} on UniHelp`,
-      text: item.content || 'View this post on UniHelp.',
-      url: buildContentShareUrl('post', item.id),
+      title: `${postShare.authorName || 'UniHelp student'} on UniHelp`,
+      text: postShare.content || 'View this post on UniHelp.',
+      url: buildContentShareUrl('post', postShare.id),
     });
-  }, []);
+    setPostShare(null);
+  }, [postShare]);
+
+  const sendSharedPost = useCallback(async (conversation) => {
+    if (!postShare || !conversation?.id || postShareBusy) return;
+    const shareUrl = buildContentShareUrl('post', postShare.id);
+    setPostShareBusy(conversation.id);
+    try {
+      await sendDirectMessage(conversation, user, profile || {}, {
+        type: 'text',
+        text: `${postShare.authorName || 'A UniHelp student'} shared a post with you:\n${postShare.content || 'View this post on UniHelp.'}\n\n${shareUrl}`,
+      });
+      setPostShare(null);
+      showToast(`Post sent to ${conversationName(conversation, currentUid)}`, { icon: 'paper-plane' });
+    } catch (error) {
+      Alert.alert('Could not send post', error?.message || 'Please try again.');
+    } finally {
+      setPostShareBusy('');
+    }
+  }, [currentUid, postShare, postShareBusy, profile, showToast, user]);
 
   const openProfilePreview = useCallback(async (item) => {
     setProfilePreview({ ...item, loading: true });
@@ -2639,6 +2712,63 @@ export default function NewsFeedPage() {
           </Pressable>
         </View>
       </BottomSheet>
+
+      {/* ---------- Send post to a friend or group DM ---------- */}
+      <Modal visible={Boolean(postShare)} transparent animationType="slide" statusBarTranslucent onRequestClose={() => !postShareBusy && setPostShare(null)}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay || 'rgba(15,23,42,0.48)' }}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => !postShareBusy && setPostShare(null)} />
+          <View style={{ maxHeight: '78%', backgroundColor: colors.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingTop: 14, paddingHorizontal: 18, paddingBottom: Math.max(insets.bottom, 12) }}>
+            <View style={{ alignItems: 'center', marginBottom: 12 }}><View style={{ width: 42, height: 4, borderRadius: 3, backgroundColor: colors.borderDefault }} /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <View><Text style={{ color: colors.textPrimary, fontSize: 20, fontWeight: '800' }}>Send post</Text><Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 3 }}>Choose a friend or group DM</Text></View>
+              <Pressable onPress={() => setPostShare(null)} disabled={Boolean(postShareBusy)} hitSlop={10}><Ionicons name="close" size={23} color={colors.textSecondary} /></Pressable>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+              {[
+                ['chats', 'Chats', 'chatbubbles-outline'],
+                ['groups', 'Group chats', 'people-outline'],
+              ].map(([mode, label, icon]) => (
+                <Pressable key={mode} onPress={() => { setPostShareMode(mode); setPostShareSearch(''); }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 12, backgroundColor: postShareMode === mode ? colors.brandLight : colors.surfaceSecondary }} accessibilityRole="tab" accessibilityState={{ selected: postShareMode === mode }}>
+                  <Ionicons name={icon} size={16} color={postShareMode === mode ? colors.brand : colors.textSecondary} />
+                  <Text style={{ color: postShareMode === mode ? colors.brand : colors.textSecondary, fontWeight: '700', fontSize: 13 }}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable onPress={sharePostOutsideApp} disabled={Boolean(postShareBusy)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, marginBottom: 10 }} accessibilityRole="button" accessibilityLabel="Share post outside UniHelp">
+              <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}><Ionicons name="share-social-outline" size={19} color={colors.brand} /></View>
+              <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>Share outside UniHelp</Text><Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>WhatsApp, Instagram, Messages and more</Text></View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surfaceSecondary, borderRadius: 13, paddingHorizontal: 12, marginBottom: 10 }}>
+              <Ionicons name="search-outline" size={18} color={colors.textTertiary} />
+              <TextInput value={postShareSearch} onChangeText={setPostShareSearch} placeholder="Search chats" placeholderTextColor={colors.placeholder} style={{ flex: 1, color: colors.textPrimary, paddingVertical: 11, marginLeft: 8 }} accessibilityLabel="Search chats to send post" />
+            </View>
+            <FlatList
+              data={(postShareMode === 'groups' ? postShareGroups : postShareConversations).filter((item) => (postShareMode === 'groups' ? (item.name || '').toLowerCase() : conversationName(item, currentUid).toLowerCase()).includes(postShareSearch.trim().toLowerCase()))}
+              keyExtractor={(item) => postShareMode === 'groups' ? String(item.groupId || item.id) : item.id}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingBottom: 10, flexGrow: 1 }}
+              ListEmptyComponent={postShareLoading ? <ActivityIndicator style={{ marginTop: 28 }} color={colors.brand} /> : <Text style={{ color: colors.textSecondary, textAlign: 'center', marginTop: 28 }}>{postShareSearch ? 'No chats match that search.' : 'No chats available.'}</Text>}
+              renderItem={({ item }) => {
+                const isGroupChat = postShareMode === 'groups';
+                const name = isGroupChat ? (item.name || 'Group') : conversationName(item, currentUid);
+                const isGroupDm = !isGroupChat && ((item.memberIds || []).length > 2 || item.type === 'group');
+                const peer = item.memberInfo?.[(item.memberIds || []).find((id) => id !== currentUid)] || {};
+                const avatar = peer.avatar || peer.photoURL || peer.photo;
+                return (
+                  <Pressable onPress={() => isGroupChat ? sendSharedPostToGroup(item) : sendSharedPost(item)} disabled={Boolean(postShareBusy)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderDefault }} accessibilityRole="button" accessibilityLabel={`Send post to ${name}`}>
+                    <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brandLight, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginRight: 11 }}>
+                      {avatar && !isGroupDm && !isGroupChat ? <Image source={{ uri: avatar }} style={{ width: '100%', height: '100%' }} contentFit="cover" /> : <Ionicons name={isGroupChat || isGroupDm ? 'people' : 'person'} size={20} color={colors.brand} />}
+                    </View>
+                    <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700' }} numberOfLines={1}>{name}</Text><Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>{isGroupChat ? 'UniHelp group' : isGroupDm ? 'Group DM' : 'Friend chat'}</Text></View>
+                    {postShareBusy === (isGroupChat ? `group:${item.groupId || item.id}` : item.id) ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="paper-plane-outline" size={19} color={colors.brand} />}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* ---------- Image lightbox ---------- */}
       <Modal visible={Boolean(imagePreview)} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setImagePreview(null)}>
