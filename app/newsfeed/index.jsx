@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Linking,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +22,7 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { useEvent } from 'expo';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -82,6 +84,7 @@ const FAB_SIZE = 56;
 const FAB_OFFSET = 20;
 const DELETE_UNDO_MS = 4600;
 const MAX_FEED_VIDEO_BYTES = 100 * 1024 * 1024;
+const DEFAULT_VIDEO_EDIT = { crop: 'original', videoText: '', videoEmoji: '', trimStart: 0, trimEnd: 0 };
 
 const HOME_TOOLS = [
   { id: 'challenge', title: 'Daily Challenge', note: 'Keep your streak moving', icon: 'flame', route: '/challenge', color: '#EA580C' },
@@ -308,13 +311,77 @@ function PostImage({ uri, onPress, burst, styles }) {
   );
 }
 
-function PostVideo({ uri, styles }) {
+function PostVideo({ uri, styles, isVisible }) {
   const player = useVideoPlayer(uri, (instance) => { instance.loop = true; });
-  return <View style={styles.videoWrap}><VideoView player={player} style={styles.video} contentFit="contain" nativeControls /></View>;
+  const { videoTrack } = useEvent(player, 'videoTrackChange', { videoTrack: player.videoTrack });
+  const width = Number(videoTrack?.size?.width || 0);
+  const height = Number(videoTrack?.size?.height || 0);
+  const aspectRatio = width > 0 && height > 0 ? width / height : 16 / 9;
+  useEffect(() => {
+    if (!isVisible) player.pause();
+  }, [isVisible, player]);
+  return <View style={[styles.videoWrap, { aspectRatio }]}><VideoView player={player} style={styles.video} contentFit="contain" nativeControls /></View>;
+}
+
+function VideoEditor({ uri, edit, onChange, styles, colors }) {
+  const player = useVideoPlayer(uri, (instance) => { instance.loop = true; });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { currentTime = 0 } = useEvent(player, 'timeUpdate', { currentTime: player.currentTime });
+  const duration = Number(player.duration || 0);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const trimEnd = edit.trimEnd > 0 ? Math.min(edit.trimEnd, duration || edit.trimEnd) : duration;
+  const cropRatio = edit.crop === 'portrait' ? 9 / 16 : edit.crop === 'square' ? 1 : 16 / 9;
+
+  useEffect(() => {
+    if (duration > 0 && (!edit.trimEnd || edit.trimEnd > duration)) onChange({ trimEnd: duration });
+  }, [duration, edit.trimEnd, onChange]);
+
+  useEffect(() => {
+    if (duration > 0 && trimEnd > edit.trimStart && currentTime >= trimEnd) player.currentTime = edit.trimStart;
+  }, [currentTime, duration, edit.trimStart, trimEnd, player]);
+
+  const moveHandle = (side, dx) => {
+    if (!trackWidth || !duration) return;
+    const next = Math.max(0, Math.min(duration, (side === 'start' ? edit.trimStart : trimEnd) + (dx / trackWidth) * duration));
+    if (side === 'start') onChange({ trimStart: Math.min(next, trimEnd - 0.2) });
+    else onChange({ trimEnd: Math.max(next, edit.trimStart + 0.2) });
+  };
+  const makeHandle = (side) => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderMove: (_, gesture) => moveHandle(side, gesture.dx),
+  });
+  const leftResponder = useMemo(() => makeHandle('start'), [trackWidth, duration, edit.trimStart, trimEnd]);
+  const rightResponder = useMemo(() => makeHandle('end'), [trackWidth, duration, edit.trimStart, trimEnd]);
+  const left = duration ? (edit.trimStart / duration) * trackWidth : 0;
+  const right = duration ? (trimEnd / duration) * trackWidth : trackWidth;
+  const playhead = duration ? (Math.min(currentTime, duration) / duration) * trackWidth : 0;
+  const playing = status === 'readyToPlay' && player.playing;
+
+  return (
+    <View>
+      <View style={[styles.editorPreview, { aspectRatio: cropRatio }]}>
+        <VideoView player={player} style={styles.video} contentFit="contain" nativeControls={false} />
+        <View pointerEvents="none" style={styles.editorOverlay}>
+          <Text style={styles.editorOverlayText}>{[edit.videoEmoji, edit.videoText].filter(Boolean).join('  ')}</Text>
+        </View>
+        <Pressable style={styles.editorPlayButton} onPress={() => (playing ? player.pause() : player.play())} accessibilityRole="button" accessibilityLabel={playing ? 'Pause video preview' : 'Play video preview'}>
+          <Ionicons name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
+        </Pressable>
+      </View>
+      <View style={styles.timelineHeader}><Text style={styles.videoEditHint}>Drag the handles to cut the video</Text><Text style={styles.videoEditHint}>{Math.max(0, trimEnd - edit.trimStart).toFixed(1)}s</Text></View>
+      <View style={styles.timeline} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
+        <View style={styles.timelineTrack} />
+        <View style={[styles.timelineSelection, { left, width: Math.max(0, right - left) }]} />
+        <View style={[styles.timelinePlayhead, { left: playhead }]} />
+        <View {...leftResponder.panHandlers} style={[styles.timelineHandle, { left: left - 10 }]}><View style={styles.timelineHandleBar} /></View>
+        <View {...rightResponder.panHandlers} style={[styles.timelineHandle, { left: right - 10 }]}><View style={styles.timelineHandleBar} /></View>
+      </View>
+    </View>
+  );
 }
 
 const PostCard = React.memo(function PostCard({
-  item, liked, styles, colors, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
+  item, liked, styles, colors, isVisible, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
 }) {
   const tags = useMemo(() => getPostHashtags(item), [item]);
   const [expanded, setExpanded] = useState(false);
@@ -422,7 +489,7 @@ const PostCard = React.memo(function PostCard({
       {item.type === 'image' && item.imageUrl ? (
         <PostImage key={item.imageUrl} uri={item.imageUrl} onPress={onImageTap} burst={burst} styles={styles} />
       ) : null}
-      {item.type === 'video' && item.imageUrl ? <PostVideo uri={item.imageUrl} styles={styles} /> : null}
+      {item.type === 'video' && item.imageUrl ? <PostVideo uri={item.imageUrl} styles={styles} isVisible={isVisible} /> : null}
 
       {tags.length ? (
         <View style={[styles.hashtagRow, styles.cardPad]}>
@@ -608,6 +675,7 @@ export default function NewsFeedPage() {
   const [postType, setPostType] = useState('text');
   const [backgroundPreset, setBackgroundPreset] = useState('indigo');
   const [selectedImage, setSelectedImage] = useState(null);
+  const [videoEdit, setVideoEdit] = useState(DEFAULT_VIDEO_EDIT);
   const [posting, setPosting] = useState(false);
   const [editingPost, setEditingPost] = useState(null);
   const [commentsPost, setCommentsPost] = useState(null);
@@ -629,6 +697,7 @@ export default function NewsFeedPage() {
   const [timeFilter, setTimeFilter] = useState('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [likedPostIds, setLikedPostIds] = useState(() => new Set());
+  const [visiblePostIds, setVisiblePostIds] = useState(() => new Set());
   const [searchOpen, setSearchOpen] = useState(false);
   const [mineOnly, setMineOnly] = useState(false);
   const [homeDiscovery, setHomeDiscovery] = useState({ friends: [], products: [] });
@@ -793,6 +862,24 @@ export default function NewsFeedPage() {
     imagePreview: { width: '100%', height: 220, backgroundColor: c.surfacePrimary },
     videoPreview: { height: 150, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: c.surfacePrimary },
     videoPreviewText: { color: c.textSecondary, fontSize: 13, fontWeight: '700' },
+    videoEditInput: { marginTop: 8, minHeight: 42, paddingHorizontal: 12, borderRadius: r.lg, borderWidth: 1, borderColor: c.borderDefault, color: c.textPrimary, backgroundColor: c.card },
+    videoCropRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 9 },
+    videoCropButton: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: r.lg, backgroundColor: c.card, borderWidth: 1, borderColor: c.borderDefault },
+    videoCropButtonActive: { backgroundColor: c.brandLight, borderColor: c.brand },
+    videoCropText: { color: c.textSecondary, fontSize: 11, fontWeight: '800' },
+    videoCropTextActive: { color: c.brandText },
+    videoEditHint: { marginTop: 8, color: c.textTertiary, fontSize: 11, fontWeight: '600' },
+    editorPreview: { width: '100%', maxHeight: 330, backgroundColor: '#000000', overflow: 'hidden', position: 'relative' },
+    editorOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 16 },
+    editorOverlayText: { color: '#FFFFFF', fontSize: 24, fontWeight: '900', textAlign: 'center', textShadowColor: '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 4 },
+    editorPlayButton: { position: 'absolute', alignSelf: 'center', top: '45%', width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.58)' },
+    timelineHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    timeline: { height: 38, marginTop: 7, position: 'relative', justifyContent: 'center' },
+    timelineTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: c.borderDefault },
+    timelineSelection: { position: 'absolute', height: 8, borderRadius: 4, backgroundColor: c.brand },
+    timelinePlayhead: { position: 'absolute', top: 8, bottom: 8, width: 2, backgroundColor: '#FFFFFF' },
+    timelineHandle: { position: 'absolute', top: 4, width: 20, height: 30, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand },
+    timelineHandleBar: { width: 3, height: 16, borderRadius: 2, backgroundColor: c.onBrand },
     removeImageButton: { position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15,23,42,0.65)' },
     composerToolbar: {
       flexDirection: 'row',
@@ -808,7 +895,7 @@ export default function NewsFeedPage() {
     toolButtonActive: { backgroundColor: c.brandLight, borderColor: c.brand },
     toolText: { color: c.textSecondary, fontSize: 12.5, fontWeight: '800' },
     toolTextActive: { color: c.brandText },
-    videoWrap: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000000' },
+    videoWrap: { width: '100%', backgroundColor: '#000000' },
     video: { flex: 1 },
     charCount: { marginLeft: 'auto', color: c.textTertiary, fontSize: 12, fontWeight: '700' },
 
@@ -1236,12 +1323,13 @@ export default function NewsFeedPage() {
       setBackgroundPreset(stash.backgroundPreset);
       setPostAudience(stash.postAudience);
       setSelectedImage(stash.selectedImage);
+      setVideoEdit(stash.videoEdit || DEFAULT_VIDEO_EDIT);
     }
   }, []);
 
   const composerDirty = editingPost
     ? content !== (editingPost.content || '')
-    : Boolean(content.trim() || selectedImage);
+    : Boolean(content.trim() || selectedImage || videoEdit.videoText || videoEdit.videoEmoji || videoEdit.crop !== 'original');
 
   // A new-post draft that was saved and is waiting while the sheet is closed.
   const hasDraft = !editingPost && !composerOpen && Boolean(content.trim() || selectedImage);
@@ -1306,12 +1394,14 @@ export default function NewsFeedPage() {
       return;
     }
     setSelectedImage({ ...asset, fileSize: Number(info.size || asset.fileSize || 0), mimeType: asset.mimeType || 'video/mp4' });
+    setVideoEdit(DEFAULT_VIDEO_EDIT);
     setPostType('video');
     setComposerOpen(true);
   }, [profile, router]);
 
   const removeSelectedImage = () => {
     setSelectedImage(null);
+    setVideoEdit(DEFAULT_VIDEO_EDIT);
     if (['image', 'video'].includes(postType)) setPostType('text');
   };
 
@@ -1338,6 +1428,7 @@ export default function NewsFeedPage() {
     setBackgroundPreset(draft.backgroundPreset);
     setPostAudience(draft.postAudience);
     setSelectedImage(draft.selectedImage);
+    setVideoEdit(draft.videoEdit || DEFAULT_VIDEO_EDIT);
     setEditingPost(draft.editingPost);
     setComposerOpen(true);
   };
@@ -1351,7 +1442,7 @@ export default function NewsFeedPage() {
       Alert.alert('Premium feature', 'Video posts are available to Premium users.');
       return;
     }
-    const draft = { content, postType, backgroundPreset, postAudience, selectedImage, editingPost };
+    const draft = { content, postType, backgroundPreset, postAudience, selectedImage, videoEdit, editingPost };
     tap();
     resetComposer();
 
@@ -1403,7 +1494,7 @@ export default function NewsFeedPage() {
     try {
       let image = null;
       if (['image', 'video'].includes(draft.postType)) {
-        image = await uploadFeatureMedia({ ...draft.selectedImage, type: draft.selectedImage.mimeType || (draft.postType === 'video' ? 'video/mp4' : 'image/jpeg') }, { feature: 'feed', resourceType: draft.postType });
+        image = await uploadFeatureMedia({ ...draft.selectedImage, type: draft.selectedImage.mimeType || (draft.postType === 'video' ? 'video/mp4' : 'image/jpeg') }, { feature: 'feed', resourceType: draft.postType, videoEdit: draft.postType === 'video' ? draft.videoEdit : null });
       }
       const response = await postJson('/api/feed/posts', {
         type: draft.postType,
@@ -1443,7 +1534,7 @@ export default function NewsFeedPage() {
   const beginEdit = (item) => {
     // Park a half-written new post so editing doesn't overwrite it.
     if (!editingPost && (content.trim() || selectedImage)) {
-      draftStashRef.current = { content, postType, backgroundPreset, postAudience, selectedImage };
+      draftStashRef.current = { content, postType, backgroundPreset, postAudience, selectedImage, videoEdit };
     }
     setEditingPost(item);
     setContent(item.content || '');
@@ -1549,6 +1640,8 @@ export default function NewsFeedPage() {
 
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
   const onViewableItemsChanged = useRef(({ viewableItems }) => {
+    const visibleIds = new Set(viewableItems.map(({ item }) => item?.streamType === 'post' ? item.id : null).filter(Boolean));
+    setVisiblePostIds(visibleIds);
     // Only real posts count as views, never home inserts or pending posts.
     viewableItems.forEach(({ item }) => {
       if (item?.streamType === 'post' && !isPendingId(item.id)) recordView(item);
@@ -1910,6 +2003,7 @@ export default function NewsFeedPage() {
       <PostCard
         item={item}
         liked={likedPostIds.has(item.id)}
+        isVisible={visiblePostIds.has(item.id)}
         styles={styles}
         colors={colors}
         onOpenProfile={openProfilePreview}
@@ -1923,7 +2017,7 @@ export default function NewsFeedPage() {
         onOpenLink={openFeedLink}
       />
     );
-  }, [likedPostIds, styles, colors, router, handleAddFriend, handleRequestResponse, openProfilePreview, openGroupShare, toggleLike, openComments, sharePost, handleTagPress, openFeedLink]);
+  }, [likedPostIds, visiblePostIds, styles, colors, router, handleAddFriend, handleRequestResponse, openProfilePreview, openGroupShare, toggleLike, openComments, sharePost, handleTagPress, openFeedLink]);
 
   // Bottom of the list: spinner while loading, a clear button when there is
   // more, a retry message on failure, and a quiet "all caught up" ending.
@@ -2318,8 +2412,18 @@ export default function NewsFeedPage() {
           ) : null}
           {postType === 'video' && selectedImage ? (
             <View style={styles.imagePreviewWrap}>
-              <View style={styles.videoPreview}><Ionicons name="videocam" size={34} color={colors.brand} /><Text style={styles.videoPreviewText}>Video selected · compressed before upload</Text></View>
+              <VideoEditor uri={selectedImage.uri} edit={videoEdit} onChange={(change) => setVideoEdit((current) => ({ ...current, ...change }))} styles={styles} colors={colors} />
               {!editingPost ? <Pressable style={({ pressed }) => [styles.removeImageButton, pressed && { opacity: 0.8 }]} onPress={removeSelectedImage} accessibilityRole="button" accessibilityLabel="Remove video"><Ionicons name="close" size={16} color="#FFFFFF" /></Pressable> : null}
+              <TextInput value={videoEdit.videoText} onChangeText={(value) => setVideoEdit((current) => ({ ...current, videoText: value.slice(0, 80) }))} placeholder="Add text on video" placeholderTextColor={colors.placeholder} style={styles.videoEditInput} />
+              <TextInput value={videoEdit.videoEmoji} onChangeText={(value) => setVideoEdit((current) => ({ ...current, videoEmoji: value.slice(0, 8) }))} placeholder="Add an emoji (optional)" placeholderTextColor={colors.placeholder} style={styles.videoEditInput} />
+              <View style={styles.videoCropRow}>
+                {[['original', 'Original'], ['portrait', 'Portrait'], ['square', 'Square'], ['landscape', 'Landscape']].map(([value, label]) => (
+                  <Pressable key={value} onPress={() => setVideoEdit((current) => ({ ...current, crop: value }))} style={[styles.videoCropButton, videoEdit.crop === value && styles.videoCropButtonActive]} accessibilityRole="button" accessibilityLabel={`Crop video ${label}`}>
+                    <Text style={[styles.videoCropText, videoEdit.crop === value && styles.videoCropTextActive]}>{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.videoEditHint}>Edits are applied and compressed before storage.</Text>
             </View>
           ) : null}
         </ScrollView>

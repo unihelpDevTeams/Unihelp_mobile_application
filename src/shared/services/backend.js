@@ -281,7 +281,7 @@ const stageLocalUploadFile = async (file, folder = 'uploads') => {
 
 const stageChatDocument = (file) => stageLocalUploadFile(file, 'chat-uploads');
 
-export async function uploadFeatureMedia(file, { feature = 'stories', resourceType = 'auto', onProgress } = {}) {
+export async function uploadFeatureMedia(file, { feature = 'stories', resourceType = 'auto', videoEdit = null, onProgress } = {}) {
   const normalizedFile = resourceType === 'image' || String(file?.type || file?.mimeType || '').startsWith('image/')
     ? await compressImageForUpload(file, { maxWidth: 1600, maxHeight: 1600, quality: 0.72 })
     : file;
@@ -292,7 +292,7 @@ export async function uploadFeatureMedia(file, { feature = 'stories', resourceTy
       normalizedFile.uri,
       'file',
       normalizedFile.mimeType || normalizedFile.type || 'application/octet-stream',
-      { feature, resourceType }
+      { feature, resourceType, ...(resourceType === 'video' && videoEdit ? videoEdit : {}) }
     );
     onProgress?.(100);
     return data;
@@ -304,6 +304,9 @@ export async function uploadFeatureMedia(file, { feature = 'stories', resourceTy
   const formData = new FormData();
   formData.append('feature', feature);
   formData.append('resourceType', resourceType);
+  if (resourceType === 'video' && videoEdit) {
+    Object.entries(videoEdit).forEach(([key, value]) => formData.append(key, String(value || '')));
+  }
   await appendFileToFormData(formData, 'file', normalizedFile);
 
   let response;
