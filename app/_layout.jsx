@@ -157,8 +157,9 @@ function AppContent() {
 
       if (pathname !== '/' && pathname !== '/(tabs)') {
         router.navigate('/(tabs)');
+        return true;
       }
-      return true;
+      return false;
     });
 
     return () => subscription.remove();
