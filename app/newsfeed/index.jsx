@@ -2039,6 +2039,15 @@ export default function NewsFeedPage() {
             <Ionicons name="color-palette" size={20} color="#DB2777" />
             <Text style={styles.quickText}>Background</Text>
           </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.quickButton, pressed && styles.quickButtonPressed]}
+            onPress={() => { tap(); openVideoPicker(); }}
+            accessibilityRole="button"
+            accessibilityLabel="Post a video"
+          >
+            <Ionicons name="videocam" size={20} color="#7C3AED" />
+            <Text style={styles.quickText}>Video</Text>
+          </Pressable>
         </View>
       </View>
       <View style={styles.homeControlsRow}>
