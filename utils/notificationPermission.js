@@ -311,12 +311,12 @@ export const listenToPushTokenChanges = () => {
   tokenListenerSubscription = listenerSubscription;
 
   loadNotificationsModule().then((Notifications) => {
-    if (!active || !Notifications) return;
+    if (!active || !Notifications || isAndroidExpoGo) return;
     subscription = Notifications.addPushTokenListener(async () => {
       console.log('[push-debug] Native push token changed; refreshing Expo push token registration.');
       await registerPushNotificationsForCurrentUser();
     });
-  });
+  }).catch(() => {});
 
   return listenerSubscription;
 };
