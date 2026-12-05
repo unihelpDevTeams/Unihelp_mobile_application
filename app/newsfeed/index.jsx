@@ -675,6 +675,66 @@ function HomeInsert({ item, styles, colors, router, onAddFriend, onRespond }) {
   );
 }
 
+function CBTPracticeSpotlight({ styles, router }) {
+  const [visible, setVisible] = useState(true);
+  const floatAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(floatAnim, { toValue: 1, duration: 2300, useNativeDriver: true }),
+        Animated.timing(floatAnim, { toValue: 0, duration: 2300, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [floatAnim, visible]);
+
+  if (!visible) return null;
+
+  return (
+    <View style={styles.cbtSpotlight} accessibilityLabel="CBT practice spotlight">
+      <View style={styles.cbtGlowOne} pointerEvents="none" />
+      <View style={styles.cbtGlowTwo} pointerEvents="none" />
+      <Pressable
+        style={({ pressed }) => [styles.cbtDismissButton, pressed && styles.cbtButtonPressed]}
+        onPress={() => setVisible(false)}
+        accessibilityRole="button"
+        accessibilityLabel="Temporarily hide CBT banner"
+        hitSlop={8}
+      >
+        <Ionicons name="close" size={17} color="#EDE9FE" />
+      </Pressable>
+      <View style={styles.cbtSpotlightCopy}>
+        <View style={styles.cbtEyebrow}>
+          <Text style={styles.cbtEyebrowText}>EXAM MODE: ON</Text>
+        </View>
+        <Text style={styles.cbtTitle}>Practise now. Walk in ready.</Text>
+        <Text style={styles.cbtDescription}>Timed CBT questions that show you exactly where to focus.</Text>
+        <Pressable
+          style={({ pressed }) => [styles.cbtButton, pressed && styles.cbtButtonPressed]}
+          onPress={() => router.push('/cbt')}
+          accessibilityRole="button"
+          accessibilityLabel="Start CBT practice"
+        >
+          <Text style={styles.cbtButtonText}>Start practising</Text>
+          <Ionicons name="arrow-forward" size={15} color="#25206B" />
+        </Pressable>
+      </View>
+      <View style={styles.cbtArtworkWrap} pointerEvents="none">
+        <Animated.View style={[styles.cbtArtworkFloat, { transform: [{ translateY: floatAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -7] }) }] }]}>
+          <Image source={require('../../assets/images/banner-img.png')} style={styles.cbtArtwork} contentFit="contain" />
+        </Animated.View>
+        <View style={styles.cbtReadyChip}>
+          <Ionicons name="timer-outline" size={12} color="#C4B5FD" />
+          <Text style={styles.cbtReadyText}>15 min mock</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export default function NewsFeedPage() {
   const router = useRouter();
   const routeParams = useLocalSearchParams();
@@ -786,6 +846,38 @@ export default function NewsFeedPage() {
 
     // Composer card: first row of the list, scrolls away with the feed
     headerCard: { backgroundColor: c.card },
+    cbtSpotlight: {
+      minHeight: 238,
+      marginHorizontal: s.md,
+      marginTop: s.sm,
+      marginBottom: 4,
+      borderRadius: 26,
+      overflow: 'hidden',
+      backgroundColor: '#29236F',
+      position: 'relative',
+      flexDirection: 'row',
+      shadowColor: '#312E81',
+      shadowOpacity: 0.24,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 5,
+    },
+    cbtGlowOne: { position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: 'rgba(34,211,238,0.14)', left: -55, top: -75 },
+    cbtGlowTwo: { position: 'absolute', width: 190, height: 190, borderRadius: 95, backgroundColor: 'rgba(217,70,239,0.16)', right: -55, bottom: -85 },
+    cbtDismissButton: { position: 'absolute', top: 10, right: 10, zIndex: 4, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
+    cbtSpotlightCopy: { flex: 1, zIndex: 2, paddingLeft: 18, paddingTop: 18, paddingBottom: 18, paddingRight: 4 },
+    cbtEyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.10)' },
+    cbtEyebrowText: { color: '#CFFAFE', fontSize: 9, fontWeight: '900', letterSpacing: 1.1 },
+    cbtTitle: { maxWidth: 190, marginTop: 13, color: '#FFFFFF', fontSize: 24, lineHeight: 27, fontWeight: '900', letterSpacing: -0.5 },
+    cbtDescription: { maxWidth: 180, marginTop: 8, color: '#DDD6FE', fontSize: 12, lineHeight: 17, fontWeight: '600' },
+    cbtButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 15, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 12, backgroundColor: '#FFFFFF' },
+    cbtButtonPressed: { opacity: 0.78, transform: [{ scale: 0.98 }] },
+    cbtButtonText: { color: '#25206B', fontSize: 12, fontWeight: '900' },
+    cbtArtworkWrap: { width: 142, alignSelf: 'stretch', position: 'relative', justifyContent: 'flex-end', marginRight: 2 },
+    cbtArtworkFloat: { position: 'absolute', right: -24, bottom: -6, width: 190, height: 190 },
+    cbtArtwork: { width: '100%', height: '100%' },
+    cbtReadyChip: { position: 'absolute', right: 8, top: 20, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.12)' },
+    cbtReadyText: { color: '#EDE9FE', fontSize: 9, fontWeight: '900' },
     composerEntry: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2236,9 +2328,17 @@ export default function NewsFeedPage() {
   // button takes over.
   const listHeader = (
     <View style={styles.headerCard}>
+      <CBTPracticeSpotlight styles={styles} router={router} />
       <View onLayout={(event) => { composerHeightRef.current = Math.max(event.nativeEvent.layout.height - 8, 60); }}>
         <View style={styles.composerEntry}>
-          {viewerAvatar ? <Image source={{ uri: viewerAvatar }} style={styles.avatarSm} contentFit="cover" /> : <View style={styles.avatarSm} />}
+          <Pressable
+            onPress={() => router.push({ pathname: '/profile' })}
+            accessibilityRole="button"
+            accessibilityLabel="Open your profile"
+            hitSlop={6}
+          >
+            {viewerAvatar ? <Image source={{ uri: viewerAvatar }} style={styles.avatarSm} contentFit="cover" /> : <View style={styles.avatarSm} />}
+          </Pressable>
           <Pressable
             style={({ pressed }) => [styles.composerPill, hasDraft && styles.composerPillDraft, pressed && { opacity: 0.7 }]}
             onPress={openComposer}

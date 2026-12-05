@@ -46,6 +46,7 @@ import {
 const ADMIN_EMAILS = ['iadejuwon77@gmail.com', 'onakomayaokiki@gmail.com'];
 const USERS_PAGE_SIZE = 25;
 const TOAST_MS = 4500;
+const NEW_SIGNUP_WINDOW_DAYS = 7;
 
 const ADMIN_NAV_SECTIONS = [
   {
@@ -125,6 +126,30 @@ const toDate = (value) => {
 const formatDate = (value, fallback = 'Not set') => {
   const date = toDate(value);
   return date ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : fallback;
+};
+
+const signupDateOf = (user) => toDate(user?.createdAt || user?.created_at || user?.dateCreated || user?.joinedAt || user?.timestamp);
+const USER_INACTIVE_DAYS = 30;
+const USER_DAY_MS = 24 * 60 * 60 * 1000;
+const lastActivityDateOf = (user) => {
+  const dates = [toDate(user?.lastSignInTime), toDate(user?.lastActiveAt)].filter(Boolean);
+  return dates.length ? new Date(Math.max(...dates.map((date) => date.getTime()))) : null;
+};
+const isInactiveFor30Days = (user, now = Date.now()) => {
+  if (!user?.authUserExists || user.authDisabled || user.blocked) return false;
+  const lastActivity = lastActivityDateOf(user) || toDate(user.authCreatedAt);
+  return Boolean(lastActivity && now - lastActivity.getTime() >= USER_INACTIVE_DAYS * USER_DAY_MS);
+};
+const isReminderEligible = (user, now = Date.now()) => {
+  if (!isInactiveFor30Days(user, now)) return false;
+  const lastReminder = toDate(user.inactiveReminderSentAt);
+  return !lastReminder || now - lastReminder.getTime() >= USER_INACTIVE_DAYS * USER_DAY_MS;
+};
+const activityLabel = (user) => {
+  const lastActivity = lastActivityDateOf(user);
+  if (!lastActivity) return user?.authCreatedAt ? 'Never signed in' : 'Activity unavailable';
+  const days = Math.max(0, Math.floor((Date.now() - lastActivity.getTime()) / USER_DAY_MS));
+  return days === 0 ? 'Active today' : days === 1 ? 'Last active yesterday' : `Last active ${days}d ago`;
 };
 
 const formatNaira = (value, decimals = false) => {
@@ -320,6 +345,7 @@ export default function AdminPanelPage() {
   const [overview, setOverview] = useState({ loading: true, error: '', metrics: {}, queues: {} });
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  const [userEngagementAvailable, setUserEngagementAvailable] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [, forceTick] = useState(0);
   const [toast, setToast] = useState(null);
@@ -393,9 +419,10 @@ export default function AdminPanelPage() {
     setOverview((current) => ({ ...current, loading: true, error: '' }));
     setUsersLoading(true);
     try {
-      const [usersResult, marketplaceResult, hostelsResult, pastQuestionsResult, contactResult, reportsResult, suggestionsResult, announcementsResult, sourcesResult, packsResult, stickersResult] =
+      const [usersResult, engagementResult, marketplaceResult, hostelsResult, pastQuestionsResult, contactResult, reportsResult, suggestionsResult, announcementsResult, sourcesResult, packsResult, stickersResult] =
         await Promise.allSettled([
           getDocs(collection(db, COLLECTIONS.users)),
+          getJson('/api/users/admin/engagement'),
           getJson('/api/marketplace?limit=1'),
           getJson('/api/hostels?limit=1'),
           getJson('/api/past-questions?limit=1'),
@@ -409,13 +436,28 @@ export default function AdminPanelPage() {
         ]);
 
       // Users are fetched once here and shared with the Users / Premium tabs.
+      const engagementByUid = new Map(
+        engagementResult.status === 'fulfilled'
+          ? (engagementResult.value?.users || []).map((entry) => [entry.uid, entry])
+          : []
+      );
       const loadedUsers =
         usersResult.status === 'fulfilled'
           ? usersResult.value.docs
-              .map((docItem) => ({ id: docItem.id, ...docItem.data() }))
+              .map((docItem) => {
+                const profileData = docItem.data();
+                const authData = engagementByUid.get(docItem.id);
+                return {
+                  id: docItem.id,
+                  ...profileData,
+                  ...(authData || { authUserExists: false }),
+                  email: authData?.email || profileData.email,
+                };
+              })
               .sort((a, b) => (toDate(b.createdAt)?.getTime() || 0) - (toDate(a.createdAt)?.getTime() || 0))
           : [];
       setUsers(loadedUsers);
+      setUserEngagementAvailable(engagementResult.status === 'fulfilled');
       setUsersLoading(false);
 
       // `limit=1` endpoints only tell us the true count through `total`/`count`;
@@ -557,9 +599,9 @@ export default function AdminPanelPage() {
       case 'dashboard':
         return <AdminDashboard colors={colors} overview={overview} setActiveTab={selectTab} />;
       case 'users':
-        return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} />;
+        return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} engagementAvailable={userEngagementAvailable} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} />;
       case 'premium':
-        return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} premiumOnly />;
+        return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} engagementAvailable={userEngagementAvailable} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} premiumOnly />;
       case 'mediaSources':
         return <MarketingSourcesManager colors={colors} />;
       case 'support':
@@ -1413,48 +1455,74 @@ function StreakRewardsAdmin({ colors, notify, askConfirm }) {
 /* ============================================================================
  * Users
  * ========================================================================== */
-function UsersList({ colors, users, setUsers, loading, premiumOnly = false, currentUid, notify, askConfirm }) {
+function UsersList({ colors, users, setUsers, loading, engagementAvailable, premiumOnly = false, currentUid, notify, askConfirm }) {
   const router = useRouter();
   const t = useTokens(colors);
   const styles = useMemo(() => createUserStyles(t), [t]);
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState(premiumOnly ? 'premium' : 'all');
+  const [sortBy, setSortBy] = useState('latest');
   const [shown, setShown] = useState(USERS_PAGE_SIZE);
   const [syncingPremiumId, setSyncingPremiumId] = useState(null);
   const [grantingId, setGrantingId] = useState(null);
+  const [remindingInactive, setRemindingInactive] = useState(false);
 
   const sourceOf = (u) => `${u.heardFrom || ''} ${u.heardFromOther || ''}`.trim();
 
   const counts = useMemo(() => {
-    const c = { all: users.length, premium: 0, referrals: 0, blocked: 0, admins: 0 };
+    const c = { all: users.length, premium: 0, referrals: 0, blocked: 0, admins: 0, new: 0, unverified: 0, inactive: 0, inactive30: 0, reminderEligible: 0 };
     users.forEach((u) => {
       if (isPremiumActive(u)) c.premium += 1;
       if (sourceOf(u)) c.referrals += 1;
       if (u.blocked) c.blocked += 1;
       if (u.admin) c.admins += 1;
+      const joined = signupDateOf(u);
+      if (joined && Date.now() - joined.getTime() <= NEW_SIGNUP_WINDOW_DAYS * 86400000) c.new += 1;
+      if (u.authUserExists && !u.authDisabled && u.hasEmail && u.emailVerified === false) c.unverified += 1;
+      if (isInactiveFor30Days(u)) {
+        c.inactive += 1;
+        c.inactive30 += 1;
+      }
+      if (isReminderEligible(u)) c.reminderEligible += 1;
     });
     return c;
   }, [users]);
 
   const filteredUsers = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return users.filter((u) => {
+    const next = users.filter((u) => {
       const matchesFilter =
         filter === 'all' ||
         (filter === 'blocked' && u.blocked) ||
         (filter === 'admins' && u.admin) ||
         (filter === 'premium' && isPremiumActive(u)) ||
-        (filter === 'referrals' && !!sourceOf(u));
+        (filter === 'referrals' && !!sourceOf(u)) ||
+        (filter === 'unverified' && u.authUserExists && !u.authDisabled && u.hasEmail && u.emailVerified === false) ||
+        (filter === 'inactive30' && isInactiveFor30Days(u)) ||
+        (filter === 'new' && (() => {
+          const joined = signupDateOf(u);
+          return joined && Date.now() - joined.getTime() <= NEW_SIGNUP_WINDOW_DAYS * 86400000;
+        })());
       if (!matchesFilter) return false;
       if (!term) return true;
       return [u.username, u.email, u.school, u.department, sourceOf(u)].filter(Boolean).join(' ').toLowerCase().includes(term);
     });
-  }, [users, search, filter]);
+    return next.sort((a, b) => {
+      if (sortBy === 'alphabetical' || sortBy === 'reverseAlphabetical') {
+        const left = String(a.username || a.name || a.email || '').toLowerCase();
+        const right = String(b.username || b.name || b.email || '').toLowerCase();
+        return sortBy === 'alphabetical' ? left.localeCompare(right) : right.localeCompare(left);
+      }
+      const left = signupDateOf(a)?.getTime() || 0;
+      const right = signupDateOf(b)?.getTime() || 0;
+      return sortBy === 'oldest' ? left - right : right - left;
+    });
+  }, [users, search, filter, sortBy]);
 
   useEffect(() => {
     setShown(USERS_PAGE_SIZE);
-  }, [search, filter]);
+  }, [search, filter, sortBy]);
 
   const initialsOf = (u) => {
     const name = u.username || u.email || 'S';
@@ -1528,19 +1596,60 @@ function UsersList({ colors, users, setUsers, loading, premiumOnly = false, curr
     }
   };
 
+  const askInactiveReminder = () => askConfirm({
+    title: `Remind ${counts.reminderEligible} inactive users?`,
+    message: `A push/in-app reminder will go to eligible users whose latest sign-in or recorded activity was at least ${USER_INACTIVE_DAYS} days ago. Users are reminded no more than once every ${USER_INACTIVE_DAYS} days.`,
+    confirmLabel: 'Send reminders',
+    icon: 'notifications-outline',
+    onConfirm: async () => {
+      setRemindingInactive(true);
+      try {
+        const response = await postJson('/api/users/admin/inactive-reminder', {});
+        const remindedIds = new Set(response.remindedUserIds || []);
+        if (remindedIds.size) {
+          const sentAt = new Date().toISOString();
+          setUsers((current) => current.map((userItem) => (
+            remindedIds.has(userItem.uid || userItem.id)
+              ? { ...userItem, inactiveReminderSentAt: sentAt }
+              : userItem
+          )));
+        }
+        notify({
+          type: 'success',
+          title: 'Inactive-user reminders sent',
+          message: response.recipientCount
+            ? `${response.message} ${response.pushSent || 0} push notifications delivered.`
+            : response.message || 'No inactive users need a reminder right now.',
+        });
+      } catch (error) {
+        notify({ type: 'error', title: 'Could not send reminders', message: error.message || 'Please try again.' });
+      } finally {
+        setRemindingInactive(false);
+      }
+    },
+  });
+
   const filters = [
     ['all', 'All'],
     ['premium', 'Premium'],
     ['referrals', 'Referrals'],
+    ['new', `New (${NEW_SIGNUP_WINDOW_DAYS}d)`],
     ['blocked', 'Blocked'],
     ['admins', 'Admins'],
+    ...(engagementAvailable ? [['unverified', 'Unverified'], ['inactive30', 'Inactive 30d']] : []),
+  ];
+  const sortOptions = [
+    ['latest', 'Latest'],
+    ['oldest', 'Oldest'],
+    ['alphabetical', 'A–Z'],
+    ['reverseAlphabetical', 'Z–A'],
   ];
   const pageItems = filteredUsers.slice(0, shown);
 
   return (
     <View style={styles.container}>
       <View style={styles.statsRow}>
-        <View style={styles.statCard}><Text style={styles.statValue}>{loading ? '…' : users.length - counts.blocked}</Text><Text style={styles.statLabel}>Active</Text></View>
+        <View style={styles.statCard}><Text style={styles.statValue}>{loading ? '…' : users.length - counts.blocked}</Text><Text style={styles.statLabel}>Unblocked</Text></View>
         <View style={styles.statCard}><Text style={[styles.statValue, { color: t.danger }]}>{loading ? '…' : counts.blocked}</Text><Text style={styles.statLabel}>Blocked</Text></View>
         <View style={styles.statCard}><Text style={[styles.statValue, { color: t.brandText }]}>{loading ? '…' : counts.premium}</Text><Text style={styles.statLabel}>Premium</Text></View>
         <View style={styles.statCard}><Text style={[styles.statValue, { color: t.warning }]}>{loading ? '…' : counts.referrals}</Text><Text style={styles.statLabel}>With source</Text></View>
@@ -1560,6 +1669,35 @@ function UsersList({ colors, users, setUsers, loading, premiumOnly = false, curr
         {filters.map(([key, label]) => (
           <Chip key={key} label={label} count={counts[key]} active={filter === key} onPress={() => setFilter(key)} styles={styles} />
         ))}
+      </View>
+      {!premiumOnly && engagementAvailable ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: 12, borderRadius: 12, backgroundColor: t.surface2, borderWidth: 1, borderColor: t.border }}>
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Text style={{ color: t.text, fontSize: 13, fontWeight: '800' }}>Inactive users</Text>
+            <Text style={{ color: t.textSec, fontSize: 11, marginTop: 2 }}>No sign-in or app activity in 30+ days · {counts.reminderEligible} reminder-eligible</Text>
+          </View>
+          <Pressable
+            onPress={askInactiveReminder}
+            disabled={remindingInactive || counts.reminderEligible === 0}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 9, backgroundColor: remindingInactive || counts.reminderEligible === 0 ? t.border : t.brand, opacity: pressed ? 0.8 : 1 })}
+            accessibilityRole="button"
+            accessibilityLabel={`Send reminders to ${counts.reminderEligible} inactive users`}
+          >
+            {remindingInactive ? <ActivityIndicator size="small" color={t.onBrand} /> : <Ionicons name="notifications-outline" size={15} color={t.onBrand} />}
+            <Text style={{ color: t.onBrand, fontSize: 12, fontWeight: '800' }}>{remindingInactive ? 'Sending…' : 'Remind inactive'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {!premiumOnly && !engagementAvailable && !loading ? (
+        <Text style={{ color: t.warning, fontSize: 12 }}>Verification and activity data are temporarily unavailable.</Text>
+      ) : null}
+      <View style={styles.sortSection}>
+        <Text style={styles.sortLabel}>Sort users</Text>
+        <View style={styles.filterRow}>
+          {sortOptions.map(([key, label]) => (
+            <Chip key={key} label={label} active={sortBy === key} onPress={() => setSortBy(key)} styles={styles} />
+          ))}
+        </View>
       </View>
 
       {loading ? (
@@ -1597,6 +1735,17 @@ function UsersList({ colors, users, setUsers, loading, premiumOnly = false, curr
                     ) : null}
                     {item.school ? <Text style={styles.school} numberOfLines={1}>{item.school}</Text> : null}
                   </View>
+                    {engagementAvailable && item.authUserExists ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 5 }}>
+                        {item.hasEmail ? (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: item.emailVerified ? t.successLight : t.warningLight }}>
+                            <Ionicons name={item.emailVerified ? 'checkmark-circle-outline' : 'mail-unread-outline'} size={11} color={item.emailVerified ? t.success : t.warning} />
+                            <Text style={{ color: item.emailVerified ? t.success : t.warning, fontSize: 10, fontWeight: '800' }}>{item.emailVerified ? 'Verified' : 'Unverified'}</Text>
+                          </View>
+                        ) : null}
+                        <Text style={{ color: t.textTer, fontSize: 10, fontWeight: '600' }}>{activityLabel(item)}</Text>
+                      </View>
+                    ) : null}
                   {sourceOf(item) ? (
                     <View style={styles.referralBadge}>
                       <Ionicons name="megaphone-outline" size={10} color={t.brandText} />
@@ -2041,6 +2190,8 @@ const createUserStyles = (t) =>
     searchWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.card, borderWidth: 1, borderColor: t.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 44 },
     searchInput: { flex: 1, fontSize: 14, color: t.text, paddingVertical: 0 },
     filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    sortSection: { gap: 7 },
+    sortLabel: { color: t.textTer, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.6 },
     loadingWrap: { gap: 12, paddingVertical: 20 },
     skeleton: { height: 72, borderRadius: 14, backgroundColor: t.border },
     list: { gap: 8 },

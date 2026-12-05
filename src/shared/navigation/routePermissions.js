@@ -76,10 +76,12 @@ export const filterFeatureCatalogByRole = (catalog, role) => {
     .filter((group) => group.items.length > 0);
 };
 
-export const filterMenuSectionsByRole = (sections, role) => {
+export const filterMenuSectionsByRole = (sections, role, isAdmin = false) => {
   if (!role) return sections;
   return sections.map((section) => {
-      const allowedItems = section.items.filter((item) => isRouteAllowedForRole(item.route, role));
+      const allowedItems = section.items.filter((item) => (
+        (isAdmin && item.requiresAdmin) || isRouteAllowedForRole(item.route, role)
+      ));
       return {
         ...section,
         items: allowedItems,

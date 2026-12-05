@@ -23,6 +23,7 @@ import logo from '../../../assets/images/favicon.png';
 const ROLE_LABELS = {
   university: 'University Student',
 };
+const ADMIN_EMAILS = ['iadejuwon77@gmail.com', 'onakomayaokiki@gmail.com'];
 
 const HOME_NAV_ITEMS = [
   { key: 'feed', paths: ['/', '/index', '/(tabs)', '/feed', '/newsfeed'], label: 'Feeds', icon: 'home-outline', route: '/(tabs)' },
@@ -85,6 +86,7 @@ export default function ScreenShell({
   const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
   const [uploadCounts, setUploadCounts] = useState({ hostels: 0, listings: 0, stories: 0 });
   const uid = profile?.uid || user?.uid;
+  const isAdmin = profile?.admin === true || ADMIN_EMAILS.includes(String(user?.email || profile?.email || '').trim().toLowerCase());
   
   const clampedScrollY = useMemo(() => {
     return headerScrollY ? Animated.diffClamp(headerScrollY, 0, 60) : null;
@@ -400,17 +402,18 @@ export default function ScreenShell({
   ) : null;
 
   const filteredMenuSections = useMemo(() => {
-    const roleFilteredSections = profile?.role ? filterMenuSectionsByRole(menuSections, profile.role) : menuSections;
+    const roleFilteredSections = profile?.role ? filterMenuSectionsByRole(menuSections, profile.role, isAdmin) : menuSections;
     return roleFilteredSections
       .map((section) => ({
         ...section,
         items: section.items
+          .filter((item) => !item.requiresAdmin || isAdmin)
           .filter((item) => !item.requiresUpload || uploadCounts[item.requiresUpload] > 0)
           .filter((item) => !item.requiresPremium || premiumUnlocked)
           .map((item) => (item.requiresUpload ? { ...item, count: uploadCounts[item.requiresUpload] } : item)),
       }))
       .filter((section) => section.items.length > 0);
-  }, [menuSections, premiumUnlocked, profile?.role, uploadCounts]);
+  }, [isAdmin, menuSections, premiumUnlocked, profile?.role, uploadCounts]);
 
   const showUniversityIcons = !profile?.role || profile?.role === 'university';
   const shouldShowNotifications = typeof showNotifications === 'boolean' ? showNotifications : showUniversityIcons;
@@ -516,13 +519,17 @@ export default function ScreenShell({
       <MenuDrawer
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
-        onNavigate={(route) => { setMenuOpen(false); router.navigate(route); }}
+        onNavigate={(route) => {
+          setMenuOpen(false);
+          if (route === '/profile') router.push({ pathname: '/profile' });
+          else router.navigate(route);
+        }}
         sections={filteredMenuSections}
         profile={profile}
         onProfilePress={() => {
           setMenuOpen(false);
           if (onProfilePress) onProfilePress();
-          else router.navigate('/profile');
+          else router.push({ pathname: '/profile' });
         }}
         onLogout={confirmLogout}
         footerNote={menuFooterNote}

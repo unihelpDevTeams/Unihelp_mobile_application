@@ -36,12 +36,18 @@ export const headerMenuSections = [
   {
     title: 'Account',
     items: [
-      { label: 'Profile', route: '/(tabs)/profile' },
+      { label: 'Profile', route: '/profile' },
       { label: 'Community Settings', route: '/community-settings' },
       { label: 'Privacy', route: '/privacy' },
       { label: 'Help Center', route: '/help-center' },
       { label: 'FAQ', route: '/faq' },
       { label: 'Contact', route: '/contact' },
+    ],
+  },
+  {
+    title: 'Administration',
+    items: [
+      { label: 'Admin Panel', route: '/adminpanel', icon: 'shield-checkmark-outline', requiresAdmin: true },
     ],
   },
   
