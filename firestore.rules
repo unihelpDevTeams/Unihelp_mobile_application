@@ -352,6 +352,10 @@ service cloud.firestore {
         allow delete: if conversationMember(conversationId) && uid == request.auth.uid;
       }
 
+      match /viewOnceMedia/{messageId} {
+        allow read, write: if false;
+      }
+
       match /messages/{messageId} {
         allow read: if signedIn() &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds;
@@ -1030,6 +1034,10 @@ service cloud.firestore {
           );
         allow delete: if false;
       }
+    }
+
+    match /viewOnceUploads/{uploadToken} {
+      allow read, write: if false;
     }
 
   }

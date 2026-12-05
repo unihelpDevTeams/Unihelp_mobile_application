@@ -19,6 +19,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -32,6 +33,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import * as ScreenCapture from 'expo-screen-capture';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import EmptyState from '../../src/shared/components/EmptyState';
@@ -48,6 +50,7 @@ import {
   markConversationRead,
   sendDirectMessage,
   deleteDirectMessage,
+  deleteDirectMessageForMe,
   updateDirectMessage,
   clearConversationForUser,
   deleteConversationForUser,
@@ -69,7 +72,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
 import { getSocket } from '../../src/shared/services/socket';
-import { getJson, uploadChatAttachment } from '../../src/shared/services/backend';
+import { downloadViewOnceImage, getJson, uploadChatAttachment } from '../../src/shared/services/backend';
 import { shareLocalSticker } from '../../src/shared/services/stickers';
 import { DOCUMENT_MIME_TYPES, humanSize, prepareChatAttachment } from '../../src/shared/services/chatAttachments';
 import { submitReport } from '../../src/shared/services/support';
@@ -96,6 +99,7 @@ const VOICE_DELETE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const GROUP_GAP_MS = 5 * 60 * 1000;
 const MAX_LENGTH = 4000;
 const MAX_ATTACHMENTS = 5;
+const VIEW_ONCE_CAPTURE_KEY = 'view-once-chat-image';
 const TYPING_REFRESH_MS = 3000;
 const TYPING_IDLE_MS = 2000;
 const REMOTE_TYPING_TIMEOUT_MS = 5000;
@@ -239,7 +243,7 @@ const buildReplyPayload = (message) =>
 
 const payloadFromMessage = (message) => {
   const type = message.type || 'text';
-  const base = { type, replyTo: message.replyTo || null };
+  const base = { type, replyTo: message.replyTo || null, ...(message.viewOnce ? { viewOnce: true } : {}) };
   if (type === 'voice') {
     return {
       ...base,
@@ -1293,6 +1297,8 @@ const MessageRow = React.memo(function MessageRow({
   onJumpToReply,
   onToggleReaction,
   onOpenMedia,
+  onOpenViewOnce,
+  viewOnceBusyId,
   onOpenDocument,
   onOpenProfile,
   onOpenGroup,
@@ -1549,7 +1555,26 @@ const MessageRow = React.memo(function MessageRow({
           ) : null}
           {replyBlock}
           {attachments.map((att, i) =>
-            getChatAttachmentKind(att) === 'image' && att.url ? (
+            att.viewOnce ? (
+              <Pressable
+                key={`view-once-${i}`}
+                style={[styles.attachmentFile, mine && (ink ? styles.attachmentFileMineDark : styles.attachmentFileMine)]}
+                onPress={() => onOpenViewOnce?.(message)}
+                disabled={mine || Boolean(message.viewOnceOpenedBy?.[currentUid]) || Boolean(message.viewOnceConsumed) || Boolean(message.viewOnceExpired) || viewOnceBusyId === message.id}
+                accessibilityRole="button"
+                accessibilityLabel={message.viewOnceExpired ? 'View-once image expired' : message.viewOnceOpenedBy?.[currentUid] || message.viewOnceConsumed || (mine && Object.keys(message.viewOnceOpenedBy || {}).length) ? 'View-once image opened' : 'Open view-once image'}
+              >
+                {viewOnceBusyId === message.id
+                  ? <ActivityIndicator size="small" color={mine ? (ink?.text || colors.onBrand) : colors.brand} />
+                  : <Ionicons name={message.viewOnceOpenedBy?.[currentUid] || message.viewOnceConsumed || (mine && Object.keys(message.viewOnceOpenedBy || {}).length) ? 'eye-off-outline' : 'eye-outline'} size={24} color={mine ? (ink?.text || colors.onBrand) : colors.brand} />}
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.attachmentFileName, mine && styles.mineText, mine && ink && { color: ink.text }]} numberOfLines={1}>
+                    {viewOnceBusyId === message.id ? 'Opening…' : message.viewOnceExpired ? 'Expired' : message.viewOnceOpenedBy?.[currentUid] || message.viewOnceConsumed || (mine && Object.keys(message.viewOnceOpenedBy || {}).length) ? 'OPENED' : mine ? 'View-once photo' : 'Tap to view once'}
+                  </Text>
+                  <Text style={[styles.metaText, mine && styles.mineMeta, mine && ink && { color: ink.meta }]}>{viewOnceBusyId === message.id ? 'Preparing secure preview…' : message.viewOnceOpenedBy?.[currentUid] || message.viewOnceConsumed || (mine && Object.keys(message.viewOnceOpenedBy || {}).length) ? 'OPENED · View once' : 'Opens once · screenshots blocked'}</Text>
+                </View>
+              </Pressable>
+            ) : getChatAttachmentKind(att) === 'image' && att.url ? (
               <AttachmentImage
                 key={`img-${i}`}
                 uri={att.url}
@@ -1733,8 +1758,12 @@ function ConversationScreen({ conversationId }) {
   const [highlightId, setHighlightId] = useState(null);
   const [toast, setToast] = useState('');
   const [mediaPreview, setMediaPreview] = useState(null);
+  const [viewOnceMedia, setViewOnceMedia] = useState(null);
+  const [viewOnceBusyId, setViewOnceBusyId] = useState('');
+  const viewOnceOpeningRef = useRef(false);
   const [voiceState, setVoiceState] = useState('idle'); // idle | recording | uploading
   const [pendingAttachments, setPendingAttachments] = useState([]);
+  const [viewOnceEnabled, setViewOnceEnabled] = useState(false);
   const [attachmentMenuVisible, setAttachmentMenuVisible] = useState(false);
   const [friendPickerVisible, setFriendPickerVisible] = useState(false);
   const [friendSearch, setFriendSearch] = useState('');
@@ -1742,6 +1771,20 @@ function ConversationScreen({ conversationId }) {
   const [friendsLoading, setFriendsLoading] = useState(false);
   const [attachmentPreparing, setAttachmentPreparing] = useState(false);
   const [unread, setUnread] = useState(null); // { id, count } -> "N new messages" divider
+
+  useEffect(() => () => {
+    ScreenCapture.allowScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY).catch(() => {});
+    if (Platform.OS === 'ios') ScreenCapture.disableAppSwitcherProtectionAsync().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!viewOnceMedia?.uri) return undefined;
+    return () => {
+      FileSystem.deleteAsync(viewOnceMedia.uri, { idempotent: true }).catch(() => {});
+      ScreenCapture.allowScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY).catch(() => {});
+      if (Platform.OS === 'ios') ScreenCapture.disableAppSwitcherProtectionAsync().catch(() => {});
+    };
+  }, [viewOnceMedia]);
 
   const openBubbleStudio = useCallback(() => {
     setBubbleDraft(normalizeBubbleAppearance(bubbleAppearance));
@@ -1878,7 +1921,10 @@ function ConversationScreen({ conversationId }) {
 
   const visibleMessages = useMemo(() => {
     const clearedAt = toMillis(conversation?.clearedFor?.[currentUid]);
-    return messages.filter((message) => !clearedAt || toMillis(message.createdAt) > clearedAt);
+    return messages.filter((message) => (
+      !message.deletedFor?.includes(currentUid)
+      && (!clearedAt || toMillis(message.createdAt) > clearedAt)
+    ));
   }, [messages, conversation?.clearedFor, currentUid]);
 
   const listData = useMemo(() => {
@@ -2487,13 +2533,14 @@ function ConversationScreen({ conversationId }) {
     console.log('Failed to send message', error);
   };
 
-  const uploadAttachmentFiles = (files, clientId) =>
+  const uploadAttachmentFiles = (files, clientId, viewOnce = false) =>
     Promise.all(
       files.map(async (attachment, index) => {
-        const uploaded = await uploadChatAttachment(attachment, { targetType: 'conversation', targetId: conversationId });
+        const uploaded = await uploadChatAttachment(attachment, { targetType: 'conversation', targetId: conversationId, viewOnce });
         const uploadedSize = Number(uploaded.uploadedSize || attachment.uploadedSize);
         return {
           id: uploaded.key || `${clientId}-${index}-${attachment.name}`,
+          ...(viewOnce ? { viewOnceToken: uploaded.token, viewOnce: true } : {}),
           url: uploaded.url || uploaded.secure_url,
           key: uploaded.key || '',
           type: attachment.kind,
@@ -2517,12 +2564,16 @@ function ConversationScreen({ conversationId }) {
     try {
       let body = payload;
       if (files?.length) {
-        const attachments = await uploadAttachmentFiles(files, clientId);
+        const attachments = await uploadAttachmentFiles(files, clientId, payload.viewOnce === true);
         body = { ...payload, attachments };
         // From here on a retry only needs to resend (never to re-upload) and never carries file:// URIs.
-        setMessages((prev) =>
-          prev.map((m) => (messageKey(m) === clientId ? { ...m, attachments, _files: undefined } : m))
-        );
+        if (payload.viewOnce !== true) {
+          setMessages((prev) =>
+            prev.map((m) => (messageKey(m) === clientId
+              ? { ...m, attachments, _files: undefined }
+              : m))
+          );
+        }
       }
       const response = await sendDirectMessage(conversation, user, profile || {}, {
         ...body,
@@ -2535,6 +2586,7 @@ function ConversationScreen({ conversationId }) {
           clientTempId: clientId,
           localId: clientId,
           status: next?.status || 'sent',
+          _files: undefined,
         })
       );
       return true;
@@ -2564,11 +2616,11 @@ function ConversationScreen({ conversationId }) {
     setAttachmentPreparing(true);
     try {
       const prepared = await Promise.all(assets.slice(0, MAX_ATTACHMENTS).map(prepareChatAttachment));
-      setPendingAttachments((current) => {
-        const merged = [...current, ...prepared];
-        if (merged.length > MAX_ATTACHMENTS) showToast(`You can attach up to ${MAX_ATTACHMENTS} files at a time.`);
-        return merged.slice(0, MAX_ATTACHMENTS);
-      });
+      const merged = [...pendingAttachments, ...prepared];
+      if (merged.length > MAX_ATTACHMENTS) showToast(`You can attach up to ${MAX_ATTACHMENTS} files at a time.`);
+      const next = merged.slice(0, MAX_ATTACHMENTS);
+      setPendingAttachments(next);
+      if (next.length !== 1 || next[0]?.kind !== 'image') setViewOnceEnabled(false);
     } catch (error) {
       showToast(error?.message || 'Unable to prepare that attachment.');
     } finally {
@@ -2608,6 +2660,11 @@ function ConversationScreen({ conversationId }) {
     const nextText = draft.trim();
     const files = pendingAttachments;
     if ((!nextText && !files.length) || !conversation || !user || !canChat || attachmentPreparing) return undefined;
+    const useViewOnce = viewOnceEnabled;
+    if (useViewOnce && (files.length !== 1 || files[0]?.kind !== 'image')) {
+      showToast('View once works with exactly one image.');
+      return undefined;
+    }
 
     tap('Medium');
     const clientId = createMessageClientId();
@@ -2623,12 +2680,14 @@ function ConversationScreen({ conversationId }) {
       size: file.uploadedSize,
       compressionStatus: file.compressionStatus,
       duration: file.duration || 0,
+      ...(useViewOnce ? { viewOnce: true } : {}),
     }));
     const optimistic = {
       ...baseOptimistic(clientId),
       type: 'text',
       text: nextText,
       attachments: localAttachments,
+      ...(useViewOnce ? { viewOnce: true } : {}),
       replyTo: reply,
       _files: files.length ? files : undefined,
     };
@@ -2636,12 +2695,18 @@ function ConversationScreen({ conversationId }) {
     setMessages((prev) => reconcileIncomingMessage(prev, optimistic));
     setDraft('');
     setPendingAttachments([]);
+    setViewOnceEnabled(false);
     DRAFT_CACHE.delete(conversationId);
     setReplyTo(null);
     stopTyping();
     scrollToBottom();
 
-    return deliver(clientId, { type: 'text', text: nextText, attachments: [], replyTo: reply }, optimistic, files);
+    return deliver(
+      clientId,
+      { type: 'text', text: nextText, attachments: [], replyTo: reply, ...(useViewOnce ? { viewOnce: true } : {}) },
+      optimistic,
+      files
+    );
   };
 
   const sendVoiceMessage = useCallback(
@@ -2888,8 +2953,9 @@ function ConversationScreen({ conversationId }) {
   const selectionCanDelete = selectedMessages.length > 0 && selectedMessages.every(canDeleteMessage);
 
   const openForwardSheet = async (targets = []) => {
-    const forwardable = targets.filter((message) => (
+      const forwardable = targets.filter((message) => (
       message &&
+        !message.viewOnce &&
       !message.deleted &&
       !['failed', 'sending'].includes(message.status) &&
       ['text', 'voice', 'sticker', 'image', 'video'].includes(message.type || 'text')
@@ -3065,6 +3131,22 @@ function ConversationScreen({ conversationId }) {
     } catch (error) {
       setMessages((prev) => prev.map((m) => (m.id === target.id ? { ...m, deleted: false } : m)));
       showAlertDialog('Delete failed', error?.message || 'Unable to delete this message.');
+    }
+  };
+
+  const handleDeleteForMe = async (message) => {
+    if (!message || !conversationId || !currentUid || isLocalId(message.id) || message.status === 'sending') return;
+    const target = message;
+    const targetKey = messageKey(target);
+    closeSheet();
+    setMessages((current) => current.filter((entry) => messageKey(entry) !== targetKey));
+    if (replyTo?.id === target.id) setReplyTo(null);
+    try {
+      await deleteDirectMessageForMe(conversationId, target.id);
+      showToast('Deleted for you');
+    } catch (error) {
+      setMessages((current) => reconcileIncomingMessage(current, target));
+      showAlertDialog('Delete failed', error?.message || 'Unable to delete this message for you.');
     }
   };
 
@@ -3403,6 +3485,49 @@ function ConversationScreen({ conversationId }) {
     [conversationId, showToast, user?.uid]
   );
 
+  const openViewOnceImage = useCallback(async (message) => {
+    if (!message?.id || !conversationId || !currentUid || viewOnceBusyId || viewOnceOpeningRef.current) return;
+    if (Platform.OS === 'web') {
+      showToast('Open this view-once image in the UniHelp mobile app.');
+      return;
+    }
+    if (Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) < 13) {
+      showToast('View-once images require iOS 13 or later for screenshot protection.');
+      return;
+    }
+
+    viewOnceOpeningRef.current = true;
+    setViewOnceBusyId(message.id);
+    setViewOnceMedia({ uri: null, messageId: message.id });
+    let captureBlocked = false;
+    try {
+      await ScreenCapture.preventScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY);
+      captureBlocked = true;
+      if (Platform.OS === 'ios') await ScreenCapture.enableAppSwitcherProtectionAsync(0.9);
+      const uri = await downloadViewOnceImage(conversationId, message.id);
+      setViewOnceMedia({ uri, messageId: message.id });
+      setMessages((current) => current.map((entry) => (
+        messageKey(entry) === messageKey(message)
+          ? {
+              ...entry,
+              viewOnceOpenedBy: { ...(entry.viewOnceOpenedBy || {}), [currentUid]: true },
+              viewOnceConsumed: true,
+            }
+          : entry
+      )));
+    } catch (error) {
+      setViewOnceMedia(null);
+      if (captureBlocked) {
+        await ScreenCapture.allowScreenCaptureAsync(VIEW_ONCE_CAPTURE_KEY).catch(() => {});
+        if (Platform.OS === 'ios') await ScreenCapture.disableAppSwitcherProtectionAsync().catch(() => {});
+      }
+      showToast(error?.message || 'This image could not be opened.');
+    } finally {
+      viewOnceOpeningRef.current = false;
+      setViewOnceBusyId('');
+    }
+  }, [conversationId, currentUid, showToast, viewOnceBusyId]);
+
   const selectedSet = useMemo(() => new Set(selectedMessageIds), [selectedMessageIds]);
 
   const renderItem = useCallback(
@@ -3448,6 +3573,8 @@ function ConversationScreen({ conversationId }) {
           onJumpToReply={jumpToMessage}
           onToggleReaction={toggleReaction}
           onOpenMedia={setMediaPreview}
+          onOpenViewOnce={openViewOnceImage}
+          viewOnceBusyId={viewOnceBusyId}
           onOpenDocument={requestDocumentOpen}
           onOpenProfile={openSharedProfile}
           onOpenGroup={openSharedGroup}
@@ -3456,7 +3583,7 @@ function ConversationScreen({ conversationId }) {
         />
       );
     },
-    [styles, colors, currentUid, highlightId, multiSelectMode, selectedSet, openSheet, startReply, handleRetry, jumpToMessage, toggleMessageSelection, toggleReaction, requestDocumentOpen, openSharedProfile, openSharedGroup, bubbleAppearance, bubbleMotion]
+    [styles, colors, currentUid, highlightId, multiSelectMode, selectedSet, openSheet, startReply, handleRetry, jumpToMessage, toggleMessageSelection, toggleReaction, openViewOnceImage, viewOnceBusyId, requestDocumentOpen, openSharedProfile, openSharedGroup, bubbleAppearance, bubbleMotion]
   );
 
   /* ------------------------------- Renderers ------------------------------ */
@@ -3595,12 +3722,15 @@ function ConversationScreen({ conversationId }) {
             {!sending && !m.deleted ? (
               <SheetOption {...opt} icon="checkbox-outline" label="Select" onPress={() => { setSelection([m.id], true); closeSheet(); }} />
             ) : null}
-            {deletable ? <SheetOption {...opt} icon="trash-outline" label="Delete message" danger onPress={() => setConfirmingDelete(true)} /> : null}
+            {deletable ? <SheetOption {...opt} icon="trash-outline" label="Delete for everyone" danger onPress={() => setConfirmingDelete(true)} /> : null}
+            {!sending && !failed && !m.deleted && !isLocalId(m.id) ? (
+              <SheetOption {...opt} icon="eye-off-outline" label="Delete for me" onPress={() => handleDeleteForMe(m)} />
+            ) : null}
             {mine && !deletable && !sending ? (
               <Text style={styles.sheetHint}>
                 {m.type === 'voice'
-                  ? 'Voice messages can be deleted within 2 hours of sending.'
-                  : 'Messages can be edited or deleted within 1 hour of sending.'}
+                  ? 'Voice messages can be deleted for everyone within 2 hours; you can always delete for yourself.'
+                  : 'You can delete for everyone within 1 hour, or always delete for yourself.'}
               </Text>
             ) : null}
           </>
@@ -3861,6 +3991,22 @@ function ConversationScreen({ conversationId }) {
           {renderRelationshipPrompt()}
           {canChat ? (
             <View style={[styles.composerContainer, keyboardVisible && { paddingBottom: 36 }]}>
+              {!editingMessage && conversation?.memberIds?.length === 2 && pendingAttachments.length === 1 && pendingAttachments[0]?.kind === 'image' && Platform.OS !== 'web' ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 9, gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>View once</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>Opens once. Screenshot protection is active while viewing.</Text>
+                  </View>
+                  <Switch
+                    value={viewOnceEnabled}
+                    onValueChange={setViewOnceEnabled}
+                    disabled={attachmentPreparing}
+                    trackColor={{ false: colors.borderDefault, true: colors.brand }}
+                    thumbColor={colors.surface}
+                    accessibilityLabel="Send this image as view once"
+                  />
+                </View>
+              ) : null}
               {!editingMessage && pendingAttachments.length ? (
                 <ScrollView style={styles.attachmentPreviewList} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                   {pendingAttachments.map((attachment, index) => (
@@ -3877,7 +4023,10 @@ function ConversationScreen({ conversationId }) {
                           : `\n${humanSize(attachment.originalSize)}`}
                       </Text>
                       <Pressable
-                        onPress={() => setPendingAttachments((all) => all.filter((_, itemIndex) => itemIndex !== index))}
+                        onPress={() => {
+                          setPendingAttachments((all) => all.filter((_, itemIndex) => itemIndex !== index));
+                          if (pendingAttachments.length === 1) setViewOnceEnabled(false);
+                        }}
                         hitSlop={10}
                         accessibilityRole="button"
                         accessibilityLabel="Remove attachment"
@@ -4070,6 +4219,35 @@ function ConversationScreen({ conversationId }) {
         {/* Full-screen photo viewer */}
         <Modal visible={!!mediaPreview} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setMediaPreview(null)}>
           <ChatMediaViewer media={mediaPreview} styles={styles} onClose={() => setMediaPreview(null)} />
+        </Modal>
+
+        <Modal
+          visible={Boolean(viewOnceMedia)}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => {
+            if (!viewOnceBusyId) setViewOnceMedia(null);
+          }}
+        >
+          <View style={styles.viewerOverlay}>
+            {viewOnceMedia?.uri ? (
+              <Image source={{ uri: viewOnceMedia.uri }} style={styles.viewerImage} resizeMode="contain" accessibilityLabel="View-once image" />
+            ) : (
+              <View style={{ alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
+                <ActivityIndicator size="large" color="#FFFFFF" />
+                <Text style={styles.viewerCaption}>Opening secure photo…</Text>
+              </View>
+            )}
+            {viewOnceMedia?.uri ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12 }}>
+              <Ionicons name="shield-checkmark-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.viewerCaption}>View once · screenshot protection active</Text>
+            </View>
+              : null}
+            <Pressable style={styles.viewerClose} onPress={() => setViewOnceMedia(null)} disabled={!viewOnceMedia?.uri} accessibilityRole="button" accessibilityLabel="Close view-once image">
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </Pressable>
+          </View>
         </Modal>
 
         {/* Message actions */}

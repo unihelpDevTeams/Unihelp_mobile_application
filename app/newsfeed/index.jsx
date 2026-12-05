@@ -21,6 +21,8 @@ import {
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import { captureRef } from 'react-native-view-shot';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useEvent } from 'expo';
 import * as Haptics from 'expo-haptics';
@@ -390,7 +392,7 @@ function VideoEditor({ uri, edit, onChange, styles, colors }) {
 }
 
 const PostCard = React.memo(function PostCard({
-  item, liked, styles, colors, isVisible, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink,
+  item, liked, styles, colors, isVisible, onOpenProfile, onOpenGroup, onMenu, onLike, onComment, onShare, onOpenImage, onTagPress, onOpenLink, shareMode = false,
 }) {
   const tags = useMemo(() => getPostHashtags(item), [item]);
   const [expanded, setExpanded] = useState(false);
@@ -458,24 +460,35 @@ const PostCard = React.memo(function PostCard({
             ) : null}
           </View>
         </View>
-        <Pressable
-          style={({ pressed }) => [styles.menu, pressed && { backgroundColor: colors.surfacePrimary }]}
-          onPress={() => onMenu(item)}
-          disabled={pending}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Post options"
-        >
-          <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
-        </Pressable>
+        {!shareMode ? (
+          <Pressable
+            style={({ pressed }) => [styles.menu, pressed && { backgroundColor: colors.surfacePrimary }]}
+            onPress={() => onMenu(item)}
+            disabled={pending}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Post options"
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
       </View>
+
+      {item.repostedPost ? (
+        <View style={[styles.cardPad, { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 0 }]}>
+          <Ionicons name="repeat-outline" size={14} color={colors.brand} />
+          <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+            Reposted from {item.repostedPost.authorName || 'a UniHelp student'}
+          </Text>
+        </View>
+      ) : null}
 
       {!isColored && text ? (
         <View style={styles.cardPad}>
-          <Text style={styles.description} numberOfLines={expanded || !isLong ? undefined : 6}>
+          <Text style={styles.description} numberOfLines={expanded || shareMode || !isLong ? undefined : 6}>
             {renderFeedText(text, styles.postLink, onOpenLink)}
           </Text>
-          {isLong ? (
+          {isLong && !shareMode ? (
             <Pressable onPress={() => { tap(); setExpanded((v) => !v); }} hitSlop={6}>
               <Text style={styles.seeMore}>{expanded ? 'See less' : 'See more'}</Text>
             </Pressable>
@@ -498,7 +511,14 @@ const PostCard = React.memo(function PostCard({
       {item.type === 'image' && item.imageUrl ? (
         <PostImage key={item.imageUrl} uri={item.imageUrl} onPress={onImageTap} burst={burst} styles={styles} />
       ) : null}
-      {item.type === 'video' && item.imageUrl ? <PostVideo uri={item.imageUrl} styles={styles} isVisible={isVisible} /> : null}
+      {item.type === 'video' && item.imageUrl ? (
+        shareMode ? (
+          <View style={[styles.videoWrap, { aspectRatio: 16 / 9, alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+            <Ionicons name="play-circle-outline" size={46} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>Video post</Text>
+          </View>
+        ) : <PostVideo uri={item.imageUrl} styles={styles} isVisible={isVisible} />
+      ) : null}
 
       {tags.length ? (
         <View style={[styles.hashtagRow, styles.cardPad]}>
@@ -704,6 +724,9 @@ export default function NewsFeedPage() {
   const [postShareBusy, setPostShareBusy] = useState('');
   const [postShareGroups, setPostShareGroups] = useState([]);
   const [postShareMode, setPostShareMode] = useState('chats');
+  const [repostingPostId, setRepostingPostId] = useState('');
+  const [shareImagePost, setShareImagePost] = useState(null);
+  const [shareImageBusy, setShareImageBusy] = useState(false);
   const [profileRelationship, setProfileRelationship] = useState({ state: RELATIONSHIP.NONE });
   const [relationshipBusy, setRelationshipBusy] = useState(false);
   const [postAudience, setPostAudience] = useState('friends');
@@ -728,6 +751,7 @@ export default function NewsFeedPage() {
   const fabActiveRef = useRef(false);
   const composerHeightRef = useRef(150);
   const listRef = useRef(null);
+  const shareImageRef = useRef(null);
   // Incremented on every refresh so slow "load more" / refresh responses
   // from an older request can never overwrite newer data.
   const requestIdRef = useRef(0);
@@ -1585,7 +1609,8 @@ export default function NewsFeedPage() {
       setPostShareConversations(conversations.filter((conversation) => conversation.memberIds?.includes(currentUid)));
       setPostShareGroups(groups.filter((group) => group?.groupId || group?.id));
     } catch (error) {
-      setPostShare(null);
+      setPostShareConversations([]);
+      setPostShareGroups([]);
       Alert.alert('Could not load chats', error?.message || 'Please try again.');
     } finally {
       setPostShareLoading(false);
@@ -1620,6 +1645,44 @@ export default function NewsFeedPage() {
     });
     setPostShare(null);
   }, [postShare]);
+
+  const sharePostAsImage = useCallback(async (item) => {
+    if (!item || shareImageBusy) return;
+    setShareImageBusy(true);
+    setPostShare(null);
+    setShareImagePost(item);
+    try {
+      if (!(await Sharing.isAvailableAsync())) throw new Error('Image sharing is not available on this device.');
+      if (item.type === 'image' && item.imageUrl) await Image.prefetch(item.imageUrl).catch(() => {});
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const uri = await captureRef(shareImageRef.current, { format: 'png', quality: 1 });
+      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share UniHelp post' });
+    } catch (error) {
+      Alert.alert('Could not share image', error?.message || 'Please try again.');
+    } finally {
+      setShareImagePost(null);
+      setShareImageBusy(false);
+    }
+  }, [shareImageBusy]);
+
+  const repostPost = useCallback(async (item) => {
+    if (!item?.id || !currentUid || item.authorId === currentUid || repostingPostId) return;
+    setManagePost(null);
+    setRepostingPostId(item.id);
+    try {
+      const response = await postJson(`/api/feed/posts/${encodeURIComponent(item.id)}/repost`, {});
+      const reposted = response?.item;
+      if (!reposted?.id) throw new Error('The repost could not be added to your feed.');
+      setItems((current) => [reposted, ...current.filter((post) => post.id !== reposted.id)]);
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      success();
+      showToast('Reposted to your campus');
+    } catch (error) {
+      Alert.alert('Could not repost', error?.message || 'Please try again.');
+    } finally {
+      setRepostingPostId('');
+    }
+  }, [currentUid, repostingPostId, showToast]);
 
   const sendSharedPost = useCallback(async (conversation) => {
     if (!postShare || !conversation?.id || postShareBusy) return;
@@ -2270,6 +2333,34 @@ export default function NewsFeedPage() {
       onSearch={toggleSearch}
       showNotifications={false}
     >
+      {shareImagePost ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: -10000, top: 0 }}>
+          <View
+            ref={shareImageRef}
+            collapsable={false}
+            style={{ width: 340, backgroundColor: colors.surface }}
+          >
+            <PostCard
+              item={shareImagePost}
+              liked={Boolean(shareImagePost.likedByMe)}
+              styles={styles}
+              colors={colors}
+              isVisible={false}
+              shareMode
+              onOpenProfile={() => {}}
+              onOpenGroup={() => {}}
+              onMenu={() => {}}
+              onLike={() => {}}
+              onComment={() => {}}
+              onShare={() => {}}
+              onOpenImage={() => {}}
+              onTagPress={() => {}}
+              onOpenLink={() => {}}
+            />
+          </View>
+        </View>
+      ) : null}
+
       {searchOpen ? (
         <View style={styles.searchWrap}>
           <Ionicons name="search-outline" size={17} color={colors.textTertiary} />
@@ -2581,10 +2672,18 @@ export default function NewsFeedPage() {
             </Pressable>
           </>
         ) : (
-          <Pressable style={styles.modalAction} onPress={() => reportPost(managePost)}>
-            <Ionicons name="flag-outline" size={20} color={colors.brand} />
-            <Text style={styles.modalActionText}>Report post</Text>
-          </Pressable>
+          <>
+            {managePost?.audience === 'everyone' ? (
+              <Pressable style={styles.modalAction} onPress={() => repostPost(managePost)} disabled={repostingPostId === managePost?.id}>
+                {repostingPostId === managePost?.id ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="repeat-outline" size={20} color={colors.brand} />}
+                <Text style={styles.modalActionText}>Repost</Text>
+              </Pressable>
+            ) : null}
+            <Pressable style={styles.modalAction} onPress={() => reportPost(managePost)}>
+              <Ionicons name="flag-outline" size={20} color={colors.brand} />
+              <Text style={styles.modalActionText}>Report post</Text>
+            </Pressable>
+          </>
         )}
         <Pressable style={styles.modalAction} onPress={() => sharePost(managePost)}>
           <Ionicons name="share-social-outline" size={20} color={colors.brand} />
@@ -2738,6 +2837,11 @@ export default function NewsFeedPage() {
               <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}><Ionicons name="share-social-outline" size={19} color={colors.brand} /></View>
               <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>Share outside UniHelp</Text><Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>WhatsApp, Instagram, Messages and more</Text></View>
               <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+            </Pressable>
+            <Pressable onPress={() => postShare && sharePostAsImage(postShare)} disabled={shareImageBusy || Boolean(postShareBusy)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, marginBottom: 10 }} accessibilityRole="button" accessibilityLabel="Share post as an image">
+              <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}><Ionicons name="image-outline" size={19} color={colors.brand} /></View>
+              <View style={{ flex: 1 }}><Text style={{ color: colors.textPrimary, fontSize: 14, fontWeight: '700' }}>Share as picture</Text><Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>Export a post image to other apps</Text></View>
+              {shareImageBusy ? <ActivityIndicator size="small" color={colors.brand} /> : <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />}
             </Pressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surfaceSecondary, borderRadius: 13, paddingHorizontal: 12, marginBottom: 10 }}>
               <Ionicons name="search-outline" size={18} color={colors.textTertiary} />

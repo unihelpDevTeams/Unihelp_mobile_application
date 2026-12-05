@@ -766,7 +766,7 @@ export const sendDirectMessage = async (conversation, user, profile, payload) =>
 
   const summary = userSummary(user, profile);
   
-  await postJson(`/api/chat/${conversation.id}/messages`, {
+  return postJson(`/api/chat/${conversation.id}/messages`, {
     ...payload,
     senderName: summary.name,
     senderAvatar: summary.avatar,
@@ -815,6 +815,11 @@ export async function deleteDirectMessage(conversationId, messageId, options = {
   }
 
   await deleteJson(`/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`);
+}
+
+export async function deleteDirectMessageForMe(conversationId, messageId) {
+  if (!conversationId || !messageId) throw new Error('Missing message information.');
+  await postJson(`/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/delete-for-me`, {});
 }
 
 export async function updateDirectMessage(conversationId, messageId, text, uid = auth.currentUser?.uid) {

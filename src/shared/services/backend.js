@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
+import { Buffer } from 'buffer';
 import { auth } from '../../../firebase/config';
 import { compressImageForUpload } from '../../../services/cloudinary';
 
@@ -207,13 +208,14 @@ const uploadLocalFileMultipart = async (path, uri, fieldName, mimeType, paramete
   return data;
 };
 
-const uploadChatAttachmentWithFetch = async (file, { targetType, targetId }) => {
+const uploadChatAttachmentWithFetch = async (file, { targetType, targetId, viewOnce = false }) => {
   const headers = await buildHeaders({});
   delete headers['Content-Type'];
 
   const formData = new FormData();
   formData.append('targetType', targetType);
   formData.append('targetId', targetId);
+  if (viewOnce) formData.append('viewOnce', 'true');
   await appendFileToFormData(formData, 'file', {
     uri: file.uri,
     name: file.name || file.fileName || 'attachment.bin',
@@ -331,7 +333,7 @@ export async function uploadFeatureMedia(file, { feature = 'stories', resourceTy
   return data;
 }
 
-export async function uploadChatAttachment(file, { targetType, targetId, onProgress } = {}) {
+export async function uploadChatAttachment(file, { targetType, targetId, viewOnce = false, onProgress } = {}) {
   if (!targetId || !['conversation', 'group'].includes(targetType)) throw new Error('A valid conversation is required.');
   if (!file?.uri) throw new Error('The selected file is unavailable.');
 
@@ -355,17 +357,60 @@ export async function uploadChatAttachment(file, { targetType, targetId, onProgr
         uploadFile.uri,
         'file',
         file.mimeType || file.type || 'application/octet-stream',
-        { targetType, targetId }
+        { targetType, targetId, ...(viewOnce ? { viewOnce: 'true' } : {}) }
       );
     } catch (error) {
       const cannotReadLocalFile = /isn't readable|not readable|permission denied|no such file|enoent/i.test(error?.message || '');
       if (!isDocument || !cannotReadLocalFile) throw error;
-      data = await uploadChatAttachmentWithFetch(uploadFile, { targetType, targetId });
+      data = await uploadChatAttachmentWithFetch(uploadFile, { targetType, targetId, viewOnce });
     }
     onProgress?.(100);
     return data;
   } finally {
     if (stagedUri) await FileSystem.deleteAsync(stagedUri, { idempotent: true }).catch(() => {});
+  }
+}
+
+export async function downloadViewOnceImage(conversationId, messageId) {
+  if (!conversationId || !messageId || !FileSystem.cacheDirectory) {
+    throw new Error('View-once image storage is unavailable on this device.');
+  }
+  // Keep a real image extension so native decoders can identify the downloaded
+  // file even when the platform does not retain the HTTP Content-Type.
+  const uri = `${FileSystem.cacheDirectory}view-once-${Date.now()}-${String(messageId).replace(/[^a-zA-Z0-9_-]/g, '')}.jpg`;
+  const endpoint = `${getApiUrl()}/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/view-once`;
+
+  let response;
+  try {
+    // The server intentionally uses POST because opening a view-once image
+    // changes its state. FileSystem.downloadAsync only sends GET requests, so
+    // use fetch and persist the binary response ourselves.
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: await buildHeaders({ Accept: 'image/*' }),
+    });
+  } catch (_error) {
+    throw new Error('Network error. Please check your connection and try again.');
+  }
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    let message = 'This image has already been opened or is no longer available.';
+    try { message = JSON.parse(body)?.error || message; } catch {}
+    throw new Error(message);
+  }
+
+  try {
+    const base64 = Buffer.from(await response.arrayBuffer()).toString('base64');
+    await FileSystem.writeAsStringAsync(uri, base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    const info = await FileSystem.getInfoAsync(uri, { size: true });
+    if (!info.exists || !info.size) throw new Error('The image response was empty.');
+    return uri;
+  } catch (error) {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+    throw new Error(error?.message || 'The image could not be saved on this device.');
   }
 }
 
