@@ -31,6 +31,7 @@ import { NetworkProvider, useNetwork } from '../context/NetworkContext';
 import OfflineBanner from '../components/OfflineBanner';
 import { isPremiumActive } from '../src/shared/services/premium';
 import { submitReport } from '../src/shared/services/support';
+import { useAppUpdates } from '../hooks/useAppUpdates';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -53,6 +54,7 @@ function AppContent() {
   const promoBlurTarget = useRef(null);
   const premiumUnlocked = isPremiumActive(profile);
   const navigationReady = Boolean(rootNavigationState?.key);
+  const { updateApplied } = useAppUpdates();
 
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [reportProblem, setReportProblem] = useState('');
@@ -274,6 +276,31 @@ function AppContent() {
         blurTarget={promoBlurTarget}
       />
       <OfflineBanner />
+      {updateApplied ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 16,
+            right: 16,
+            bottom: 20,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            borderRadius: 14,
+            backgroundColor: colors.surfacePrimary,
+            borderWidth: 1,
+            borderColor: colors.borderDefault,
+            shadowColor: '#000',
+            shadowOpacity: 0.12,
+            shadowRadius: 8,
+            elevation: 3,
+          }}
+        >
+          <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '700' }}>
+            UniHelp has been updated. Enjoy the latest improvements!
+          </Text>
+        </View>
+      ) : null}
       <Modal
         visible={reportModalVisible}
         transparent
