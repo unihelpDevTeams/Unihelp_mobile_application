@@ -43,7 +43,7 @@ export async function saveLocalSticker({ media, name, editor = {}, existingId } 
   if (optimized.uri !== uri) await FileSystem.copyAsync({ from: optimized.uri, to: uri }); const contentHash = await hashStickerFile(uri); const items = await validItems(false); const previous = items.find((item) => item.id === id);
   // Saving the same bytes twice should reuse the user's first copy. This also
   // makes a double tap or a retry harmless and prevents silent storage waste.
-  const duplicate = items.find((item) => item.id !== id && item.contentHash === contentHash);
+  const duplicate = items.find((item) => item.id !== id && item.contentHash === contentHash && (!isAnimated || (Number(item.editor?.trimStartMs || 0) === Number(editor.trimStartMs || 0) && Number(item.editor?.trimEndMs || 0) === Number(editor.trimEndMs || 0))));
   if (duplicate) {
     if (uri !== duplicate.uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
     const lastUsedAt = Date.now();
@@ -51,7 +51,7 @@ export async function saveLocalSticker({ media, name, editor = {}, existingId } 
     return { ...duplicate, alreadySaved: true, lastUsedAt };
   }
   if (previous?.uri && previous.uri !== uri) await FileSystem.deleteAsync(previous.uri, { idempotent: true }).catch(() => {});
-  const now = Date.now(); const sticker = { id, local: true, saved: true, ownerId: 'local', name: String(name || 'My Sticker').slice(0, 80), uri, assetUrl: uri, thumbnailUrl: uri, type: isAnimated ? 'animated' : 'image', isAnimated, mimeType: optimized.mimeType || (isAnimated ? 'video/mp4' : 'image/webp'), fileSize: Number(sourceInfo.size || 0), width: optimized.width || media.width || 0, height: optimized.height || media.height || 0, duration: Number(media.duration || 0), contentHash, editor, createdAt: previous?.createdAt || now, lastUsedAt: now };
+  const now = Date.now(); const selectedDuration = isAnimated && Number(editor.trimEndMs) > Number(editor.trimStartMs) ? Number(editor.trimEndMs) - Number(editor.trimStartMs) : Number(media.duration || 0); const sticker = { id, local: true, saved: true, ownerId: 'local', name: String(name || 'My Sticker').slice(0, 80), uri, assetUrl: uri, thumbnailUrl: uri, type: isAnimated ? 'animated' : 'image', isAnimated, mimeType: optimized.mimeType || (isAnimated ? 'video/mp4' : 'image/webp'), fileSize: Number(sourceInfo.size || 0), width: optimized.width || media.width || 0, height: optimized.height || media.height || 0, duration: selectedDuration, contentHash, editor, createdAt: previous?.createdAt || now, lastUsedAt: now };
   const next = [...items.filter((item) => item.id !== id), sticker]; if (next.reduce((total, item) => total + Number(item.fileSize || 0), 0) > LOCAL_STICKER_LIMITS.maxOwnedBytes) throw new Error('Your saved sticker storage is full. Remove a saved sticker and try again.'); await writeIndex(false, next); return sticker;
 }
 export async function deleteLocalSticker(id) { const items = await validItems(false); const target = items.find((item) => item.id === id); if (target?.uri) await FileSystem.deleteAsync(target.uri, { idempotent: true }).catch(() => {}); await writeIndex(false, items.filter((item) => item.id !== id)); }

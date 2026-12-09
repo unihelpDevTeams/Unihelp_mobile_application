@@ -1,3 +1,5 @@
+/* expo-video exposes a deliberately mutable player for seeking and playback control. */
+/* eslint-disable react-hooks/immutability */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, Text, View } from 'react-native';
 import { useEvent } from 'expo';
@@ -31,6 +33,18 @@ export default function StickerMessage({ message, isMine, onLongPress, onDelete 
     if (isAnimated && uri) videoPlayer.play();
   });
   const { status, error } = useEvent(player, 'statusChange', { status: player.status });
+
+  useEffect(() => {
+    if (!isAnimated || !player) return undefined;
+    const startMs = Number(editor.trimStartMs || 0);
+    const endMs = Number(editor.trimEndMs || 0);
+    if (endMs <= startMs) return undefined;
+    player.currentTime = startMs / 1000;
+    const interval = setInterval(() => {
+      if (player.currentTime >= endMs / 1000 || player.currentTime < startMs / 1000) player.currentTime = startMs / 1000;
+    }, 150);
+    return () => clearInterval(interval);
+  }, [editor.trimEndMs, editor.trimStartMs, isAnimated, player]);
 
   useEffect(() => {
     if (!actionsOpen || !sticker.id) return undefined;

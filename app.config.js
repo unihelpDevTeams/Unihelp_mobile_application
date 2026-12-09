@@ -257,6 +257,8 @@ module.exports = {
       "expo-font",
       "expo-asset",
 
+      "react-native-compressor",
+
       [
         "expo-image-picker",
         {
