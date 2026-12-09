@@ -8,7 +8,7 @@ const LEGACY_OWNED_INDEX_KEY = '@unihelp/local-stickers/v1';
 const CACHE_INDEX_KEY = '@unihelp/sticker-cache/v1';
 const OWNED_DIRECTORY = `${FileSystem.documentDirectory}unihelp-stickers/`;
 const CACHE_DIRECTORY = `${FileSystem.cacheDirectory}unihelp-sticker-cache/`;
-export const LOCAL_STICKER_LIMITS = { maxDimensions: 512, maxImageBytes: 300 * 1024, maxVideoBytes: 3 * 1024 * 1024, maxOwnedBytes: 100 * 1024 * 1024, maxCacheBytes: 100 * 1024 * 1024 };
+export const LOCAL_STICKER_LIMITS = { maxDimensions: 512, maxImageBytes: 300 * 1024, maxVideoBytes: 3024 * 1024, maxOwnedBytes: 100 * 1024 * 1024, maxCacheBytes: 100 * 1024 * 1024 };
 
 const localId = () => `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const extensionFor = (mime = '', animated = false) => animated ? 'mp4' : mime === 'image/webp' ? 'webp' : 'jpg';
