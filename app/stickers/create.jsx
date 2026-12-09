@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, PanResponder, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenShell from '../../src/shared/components/ScreenShell';
@@ -12,6 +13,8 @@ const EMOJIS = ['😂', '😭', '🔥', '❤️', '💀', '🙏', '😎', '🥹'
 const IMAGE_MEDIA_TYPE = 'images';
 const VIDEO_MEDIA_TYPE = 'videos';
 const MAX_VIDEO_MS = 10500;
+const MAX_VIDEO_BYTES = 3024 * 1024;
+const MIN_TRIM_MS = 500;
 const NAME_MAX = 80;
 const TEXT_MAX = 40;
 
@@ -52,6 +55,167 @@ function CaptionText({ text, color, size, outline }) {
   );
 }
 
+function VideoTimelineTrimmer({ uri, durationMs, fileSize, trimStartMs, trimEndMs, onChangeTrim, onCompressPress, colors }) {
+  const [trackWidth, setTrackWidth] = useState(0);
+  const safeDuration = Math.max(durationMs || MAX_VIDEO_MS, MIN_TRIM_MS);
+  const startRef = useRef(trimStartMs);
+  const endRef = useRef(trimEndMs);
+  const trackWidthRef = useRef(trackWidth);
+  startRef.current = trimStartMs;
+  endRef.current = trimEndMs;
+  trackWidthRef.current = trackWidth;
+
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+    p.play();
+  });
+
+  useEffect(() => {
+    if (!player) return undefined;
+    const startSec = trimStartMs / 1000;
+    const endSec = trimEndMs / 1000;
+    player.currentTime = startSec;
+    const interval = setInterval(() => {
+      if (player.currentTime >= endSec || player.currentTime < startSec) {
+        player.currentTime = startSec;
+      }
+    }, 150);
+    return () => clearInterval(interval);
+  }, [player, trimStartMs, trimEndMs]);
+
+  const startPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onPanResponderMove: (_evt, gesture) => {
+          const w = trackWidthRef.current;
+          if (!w) return;
+          const deltaMs = (gesture.dx / w) * safeDuration;
+          const nextStart = Math.max(0, Math.min(startRef.current + deltaMs, endRef.current - MIN_TRIM_MS));
+          onChangeTrim(Math.round(nextStart), endRef.current);
+        },
+      }),
+    [onChangeTrim, safeDuration]
+  );
+
+  const endPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onPanResponderMove: (_evt, gesture) => {
+          const w = trackWidthRef.current;
+          if (!w) return;
+          const deltaMs = (gesture.dx / w) * safeDuration;
+          const nextEnd = Math.min(safeDuration, Math.max(endRef.current + deltaMs, startRef.current + MIN_TRIM_MS));
+          onChangeTrim(startRef.current, Math.round(nextEnd));
+        },
+      }),
+    [onChangeTrim, safeDuration]
+  );
+
+  const leftPct = Math.max(0, Math.min(100, (trimStartMs / safeDuration) * 100));
+  const rightPct = Math.max(0, Math.min(100, ((safeDuration - trimEndMs) / safeDuration) * 100));
+  const selectedSec = ((trimEndMs - trimStartMs) / 1000).toFixed(1);
+  const sizeKb = fileSize ? Math.round(fileSize / 1024) : 0;
+  const overLimit = fileSize > MAX_VIDEO_BYTES;
+
+  return (
+    <View style={{ width: '100%', gap: 10 }}>
+      <View style={{ width: '100%', height: 170, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
+        <VideoView player={player} style={{ width: '100%', height: '100%' }} contentFit="contain" nativeControls={false} />
+      </View>
+
+      <View
+        onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+        style={{
+          height: 36,
+          borderRadius: 10,
+          backgroundColor: colors.surfaceSecondary,
+          justifyContent: 'center',
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: `${leftPct}%`,
+            right: `${rightPct}%`,
+            backgroundColor: `${colors.brand}33`,
+            borderTopWidth: 2,
+            borderBottomWidth: 2,
+            borderColor: colors.brand,
+          }}
+        />
+        <View
+          {...startPan.panHandlers}
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: `${leftPct}%`,
+            width: 18,
+            marginLeft: -9,
+            backgroundColor: colors.brand,
+            borderRadius: 6,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <View style={{ width: 2, height: 14, backgroundColor: '#FFF', borderRadius: 1 }} />
+        </View>
+        <View
+          {...endPan.panHandlers}
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            right: `${rightPct}%`,
+            width: 18,
+            marginRight: -9,
+            backgroundColor: colors.brand,
+            borderRadius: 6,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <View style={{ width: 2, height: 14, backgroundColor: '#FFF', borderRadius: 1 }} />
+        </View>
+      </View>
+
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+          {(trimStartMs / 1000).toFixed(1)}s – {(trimEndMs / 1000).toFixed(1)}s ({selectedSec}s)
+        </Text>
+        <Text style={{ color: overLimit ? colors.error : colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+          {sizeKb ? `${sizeKb} KB / 3024 KB` : 'Video ready'}
+        </Text>
+      </View>
+
+      {overLimit ? (
+        <Pressable
+          onPress={onCompressPress}
+          style={{
+            backgroundColor: colors.brand,
+            paddingVertical: 10,
+            borderRadius: 10,
+            alignItems: 'center',
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Compress video to 3024 KB or less"
+        >
+          <Text style={{ color: colors.onBrand, fontWeight: '800', fontSize: 13 }}>
+            Compress Video (≤ 3024 KB)
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export default function CreateStickerScreen() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -67,6 +231,8 @@ export default function CreateStickerScreen() {
   const [outline, setOutline] = useState(true);
   const [textColor, setTextColor] = useState('#FFFFFF');
   const [textSize, setTextSize] = useState('medium');
+  const [trimStartMs, setTrimStartMs] = useState(0);
+  const [trimEndMs, setTrimEndMs] = useState(MAX_VIDEO_MS);
   const [removeBackground, setRemoveBackground] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [cropKey, setCropKey] = useState('square');
@@ -188,15 +354,18 @@ export default function CreateStickerScreen() {
     return unsubscribe;
   }, [navigation]);
 
-  const pickMedia = async (kind, aspect = cropAspect) => {
+  const pickMedia = async (kind, aspect = cropAspect, lowQuality = false) => {
     if (savingRef.current) return;
     const isImage = kind === 'image';
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: [isImage ? IMAGE_MEDIA_TYPE : VIDEO_MEDIA_TYPE],
-        allowsEditing: isImage,
+        allowsEditing: isImage || lowQuality,
         aspect,
-        quality: 0.9,
+        quality: lowQuality ? 0.45 : 0.9,
+        videoQuality: lowQuality
+          ? ImagePicker.UIImagePickerControllerQualityType.Low
+          : ImagePicker.UIImagePickerControllerQualityType.Medium,
         videoMaxDuration: 10,
       });
       if (result.canceled || !result.assets?.[0]) return;
@@ -205,9 +374,13 @@ export default function CreateStickerScreen() {
         Alert.alert('Video too long', 'Pick a video that is 10 seconds or shorter.');
         return;
       }
-    setMedia(asset);
+      setMedia(asset);
       setRotation(0);
-      if (!isImage) setRemoveBackground(false);
+      if (!isImage) {
+        setRemoveBackground(false);
+        setTrimStartMs(0);
+        setTrimEndMs(Math.min(Number(asset.duration || MAX_VIDEO_MS), MAX_VIDEO_MS));
+      }
     } catch (_error) {
       Alert.alert('Could not open your library', 'Allow photo and video access in Settings, then try again.');
     }
@@ -249,6 +422,9 @@ export default function CreateStickerScreen() {
       outline,
       textColor,
       textSize,
+      trimStartMs: video ? trimStartMs : 0,
+      trimEndMs: video ? trimEndMs : 0,
+      targetMaxBytes: video ? MAX_VIDEO_BYTES : undefined,
     };
 
     let sticker;
@@ -435,9 +611,19 @@ export default function CreateStickerScreen() {
           </Pressable>
         ) : mediaIsVideo ? (
           <View style={styles.videoWrap}>
-            <Ionicons name="videocam" size={44} color={colors.brand} />
-            <Text style={styles.emptyTitle}>Video sticker selected</Text>
-            <Text style={styles.emptySub}>Up to 10 seconds</Text>
+            <VideoTimelineTrimmer
+              uri={media.uri}
+              durationMs={Number(media.duration || MAX_VIDEO_MS)}
+              fileSize={Number(media.fileSize || 0)}
+              trimStartMs={trimStartMs}
+              trimEndMs={trimEndMs}
+              onChangeTrim={(nextStart, nextEnd) => {
+                setTrimStartMs(nextStart);
+                setTrimEndMs(nextEnd);
+              }}
+              onCompressPress={() => pickMedia('video', cropAspect, true)}
+              colors={colors}
+            />
           </View>
         ) : stageW > 0 ? (
           <View style={{ width: stageW, height: stageH, overflow: 'hidden' }}>
