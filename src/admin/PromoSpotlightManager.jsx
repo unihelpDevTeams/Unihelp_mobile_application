@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../shared/utils/mediaPickerPermissions';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -292,8 +293,7 @@ export default function PromoSpotlightManager({ onEditStart }) {
   }, []);
 
   const pickCreative = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Permission needed', 'Allow photo library access to upload a promotional creative.');
       return;
     }

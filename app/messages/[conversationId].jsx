@@ -30,6 +30,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../src/shared/utils/mediaPickerPermissions';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -2632,8 +2633,10 @@ function ConversationScreen({ conversationId }) {
     const remaining = MAX_ATTACHMENTS - pendingAttachments.length;
     if (remaining <= 0) return showToast(`You can attach up to ${MAX_ATTACHMENTS} files at a time.`);
     try {
-      const permission = camera ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) return showToast(camera ? 'Camera permission is needed to take a photo.' : 'Photo-library permission is needed to share media.');
+      const hasPermission = camera
+        ? (await ImagePicker.requestCameraPermissionsAsync()).granted
+        : await requestMediaLibraryPermissionIfNeeded();
+      if (!hasPermission) return showToast(camera ? 'Camera permission is needed to take a photo.' : 'Photo-library permission is needed to share media.');
       const result = camera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: remaining, quality: 1 });

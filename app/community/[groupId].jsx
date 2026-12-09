@@ -24,6 +24,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../src/shared/utils/mediaPickerPermissions';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -2610,8 +2611,7 @@ function GroupDetailScreen({ groupId }) {
   };
 
   const pickChatMedia = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Permission needed', 'Allow photo library access to share photos and videos in this group.');
       return;
     }
@@ -2631,8 +2631,7 @@ function GroupDetailScreen({ groupId }) {
   };
 
   const pickPostImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) return Alert.alert('Permission needed', 'Allow photo library access to add an image to the group feed.');
+    if (!(await requestMediaLibraryPermissionIfNeeded())) return Alert.alert('Permission needed', 'Allow photo library access to add an image to the group feed.');
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: imageMediaTypes(), quality: 0.82 });
     const asset = result.assets?.[0];
     if (!result.canceled && asset?.uri) {
@@ -2764,8 +2763,7 @@ function GroupDetailScreen({ groupId }) {
   };
 
   const pickPhoto = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       setEditMessageType('error');
       setEditMessage('Photo library permission is needed to change the picture.');
       return;
@@ -3034,8 +3032,7 @@ function GroupDetailScreen({ groupId }) {
   const pickAssignmentPhoto = async () => {
     setAssignmentAttachmentPreparing(true);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
+      if (!(await requestMediaLibraryPermissionIfNeeded())) {
         Alert.alert('Permission needed', 'Allow photo-library access to attach a picture.');
         return;
       }

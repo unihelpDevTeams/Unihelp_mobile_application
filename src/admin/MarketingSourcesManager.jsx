@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../shared/utils/mediaPickerPermissions';
 import { Ionicons } from '@expo/vector-icons';
 import { addDoc, collection, deleteDoc, doc, getDocs, orderBy, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../firebase/config';
@@ -116,8 +117,7 @@ export default function MarketingSourcesManager() {
   };
 
   const pickLogo = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       setMessage('Photo permission is needed to add a logo.');
       return;
     }

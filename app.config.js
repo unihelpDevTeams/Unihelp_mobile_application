@@ -171,6 +171,11 @@ module.exports = {
         "SCHEDULE_EXACT_ALARM",
       ],
 
+      blockedPermissions: [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+      ],
+
       adaptiveIcon: {
         foregroundImage: "./assets/images/icon-square.png",
         backgroundColor: "#ffffff",

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Platform, View, Text, TextInput, Pressable, Image as RNImage } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../shared/utils/mediaPickerPermissions';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { spacing, borderRadius } from '../../shared/theme';
 import { useTheme } from '../../shared/theme/ThemeContext';
@@ -16,8 +17,7 @@ export default function Step3Profile({ formData, errors, updateField }) {
   const birthDate = parseDateOfBirth(formData.dateOfBirth) || new Date(2000, 0, 1);
 
   const pickPhoto = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Photo permission needed', 'Allow photo access in your device settings to add a profile picture.');
       return;
     }

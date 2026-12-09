@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Image, Text, TextInput, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../src/shared/utils/mediaPickerPermissions';
 import { useRouter } from 'expo-router';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import { createGroup } from '../../services/firestoreSync';
@@ -38,8 +39,7 @@ export default function CreatePage() {
   const [messageType, setMessageType] = useState('success');
 
   const pickPhoto = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       setMessageType('error');
       setMessage('Photo library permission is needed to add a group picture.');
       return;

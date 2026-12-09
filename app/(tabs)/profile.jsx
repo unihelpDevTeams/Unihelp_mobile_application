@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../src/shared/utils/mediaPickerPermissions';
 import { spacing } from '../../src/shared/theme';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
@@ -955,8 +956,7 @@ export default function ProfileScreen() {
     const setBusy = isCover ? setCoverUploading : setPhotoUploading;
     const noun = isCover ? 'cover photo' : 'profile photo';
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
+      if (!(await requestMediaLibraryPermissionIfNeeded())) {
         showStatus({ type: 'error', text: `Photo library access is needed to change your ${noun}. You can enable it in Settings.` });
         return;
       }

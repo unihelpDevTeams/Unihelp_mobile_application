@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../../src/shared/utils/mediaPickerPermissions';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
@@ -1491,8 +1492,7 @@ export default function NewsFeedPage() {
   }, []);
 
   const openImagePicker = useCallback(async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Photo access needed', 'Allow access to your photos to add one to a post.');
       return;
     }
@@ -1512,8 +1512,7 @@ export default function NewsFeedPage() {
       ]);
       return;
     }
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Photo access needed', 'Allow access to your photos to add a video to a post.');
       return;
     }

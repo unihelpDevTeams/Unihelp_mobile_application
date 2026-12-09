@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { requestMediaLibraryPermissionIfNeeded } from '../shared/utils/mediaPickerPermissions';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../shared/theme/ThemeContext';
@@ -56,8 +57,7 @@ export default function HomeHeroCarouselManager() {
   const updateField = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
   const pickImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
+    if (!(await requestMediaLibraryPermissionIfNeeded())) {
       Alert.alert('Permission needed', 'Allow photo library access to upload a home banner.');
       return;
     }

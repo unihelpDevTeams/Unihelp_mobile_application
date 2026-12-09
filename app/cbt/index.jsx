@@ -284,10 +284,22 @@ const makeStyles = (T) =>
     filterModalBackdrop: { flex: 1, backgroundColor: T.overlay, justifyContent: 'flex-end' },
     filterModal: { backgroundColor: T.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 20, paddingBottom: 30, maxHeight: '82%' },
     filterModalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 },
+    filterModalEyebrow: { color: T.indigo, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 },
     filterModalTitle: { fontSize: 20, fontWeight: '900', color: T.textPrimary },
     filterModalSub: { fontSize: 12.5, color: T.textMuted, marginTop: 3 },
     filterClear: { color: T.indigo, fontWeight: '800', fontSize: 13 },
     filterLabel: { color: T.textSecondary, fontSize: 11, fontWeight: '800', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
+    filterDropdown: { borderWidth: 1, borderColor: T.border, backgroundColor: T.input, borderRadius: 15, minHeight: 52, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    filterDropdownActive: { borderColor: T.indigo, backgroundColor: T.indigoTint },
+    filterDropdownText: { flex: 1, color: T.textPrimary, fontSize: 14, fontWeight: '700' },
+    filterDropdownPlaceholder: { color: T.textMuted, fontWeight: '600' },
+    filterDropdownMenu: { marginTop: 7, padding: 6, borderWidth: 1, borderColor: T.border, backgroundColor: T.card, borderRadius: 15, maxHeight: 190 },
+    filterDropdownOption: { minHeight: 42, borderRadius: 10, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    filterDropdownOptionActive: { backgroundColor: T.indigoTint },
+    filterDropdownOptionText: { color: T.textSecondary, fontSize: 13.5, fontWeight: '600' },
+    filterDropdownOptionTextActive: { color: T.indigo, fontWeight: '800' },
+    filterCountPill: { backgroundColor: T.indigo, minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+    filterCountText: { color: T.white, fontSize: 11, fontWeight: '900' },
     browseFilterRow: { gap: 8, paddingRight: 8 },
     browseFilterChip: { backgroundColor: T.chip, borderColor: T.border, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, maxWidth: 220 },
     browseFilterChipActive: { backgroundColor: T.indigo, borderColor: T.indigo },
@@ -627,6 +639,7 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [filters, setFilters] = useState({ school: '', level: '', department: '', difficulty: '' });
   const [showFilters, setShowFilters] = useState(false);
+  const [activeFilterDropdown, setActiveFilterDropdown] = useState(null);
   const [history, setHistory] = useState([]);
   const [resumable, setResumable] = useState(null);
   const [savedCourseIds, setSavedCourseIds] = useState(new Set());
@@ -1679,8 +1692,15 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
               <Ionicons name="close-circle" size={18} color={T.textMuted} />
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={() => setShowFilters((value) => !value)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Toggle CBT filters">
+          <TouchableOpacity
+            onPress={() => { setActiveFilterDropdown(null); setShowFilters((value) => !value); }}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Toggle CBT filters"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+          >
             <Ionicons name="options-outline" size={21} color={Object.values(filters).some(Boolean) ? T.indigo : T.textMuted} />
+            {Object.values(filters).filter(Boolean).length > 0 ? <View style={s.filterCountPill}><Text style={s.filterCountText}>{Object.values(filters).filter(Boolean).length}</Text></View> : null}
           </TouchableOpacity>
         </View>
 
@@ -1721,12 +1741,16 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
             showsVerticalScrollIndicator={false}
           />
         </ScreenShell>
-        <Modal visible={showFilters} transparent animationType="slide" onRequestClose={() => setShowFilters(false)}>
-          <Pressable style={s.filterModalBackdrop} onPress={() => setShowFilters(false)}>
+        <Modal visible={showFilters} transparent animationType="slide" onRequestClose={() => { setActiveFilterDropdown(null); setShowFilters(false); }}>
+          <Pressable style={s.filterModalBackdrop} onPress={() => { setActiveFilterDropdown(null); setShowFilters(false); }}>
             <Pressable style={s.filterModal} onPress={() => {}}>
               <View style={s.filterModalHead}>
-                <View><Text style={s.filterModalTitle}>Filter CBT papers</Text><Text style={s.filterModalSub}>Narrow papers by your academic details.</Text></View>
-                <TouchableOpacity onPress={() => setFilters({ school: '', level: '', department: '', difficulty: '' })}><Text style={s.filterClear}>Clear all</Text></TouchableOpacity>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.filterModalEyebrow}>Refine your search</Text>
+                  <Text style={s.filterModalTitle}>Filter CBT papers</Text>
+                  <Text style={s.filterModalSub}>Choose an option from any dropdown.</Text>
+                </View>
+                <TouchableOpacity onPress={() => { setFilters({ school: '', level: '', department: '', difficulty: '' }); setActiveFilterDropdown(null); }}><Text style={s.filterClear}>Reset</Text></TouchableOpacity>
               </View>
               <ScrollView showsVerticalScrollIndicator={false}>
                 {[
@@ -1735,13 +1759,37 @@ export default function CBTPracticeScreen({ customTopNode, isEmbedded }) {
                 ].map(([key, label, options]) => (
                   <View key={key} style={s.filterGroup}>
                     <Text style={s.filterLabel}>{label}</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.browseFilterRow}>
-                      <TouchableOpacity onPress={() => setFilters((current) => ({ ...current, [key]: '', ...(key === 'school' ? { level: '', department: '' } : {}), ...(key === 'level' ? { department: '' } : {}) }))} style={[s.browseFilterChip, !filters[key] && s.browseFilterChipActive]}><Text style={[s.browseFilterChipText, !filters[key] && s.browseFilterChipTextActive]}>All</Text></TouchableOpacity>
-                      {options.map((option) => <TouchableOpacity key={option} onPress={() => setFilters((current) => ({ ...current, [key]: option, ...(key === 'school' ? { level: '', department: '' } : {}), ...(key === 'level' ? { department: '' } : {}) }))} style={[s.browseFilterChip, filters[key] === option && s.browseFilterChipActive]}><Text numberOfLines={1} style={[s.browseFilterChipText, filters[key] === option && s.browseFilterChipTextActive]}>{option}</Text></TouchableOpacity>)}
-                    </ScrollView>
+                    <TouchableOpacity
+                      style={[s.filterDropdown, filters[key] && s.filterDropdownActive]}
+                      onPress={() => setActiveFilterDropdown((current) => current === key ? null : key)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select ${label}`}
+                    >
+                      <Text numberOfLines={1} style={[s.filterDropdownText, !filters[key] && s.filterDropdownPlaceholder]}>{filters[key] || `All ${label.toLowerCase()}s`}</Text>
+                      <Ionicons name={activeFilterDropdown === key ? 'chevron-up' : 'chevron-down'} size={18} color={filters[key] ? T.indigo : T.textMuted} />
+                    </TouchableOpacity>
+                    {activeFilterDropdown === key ? (
+                      <View style={s.filterDropdownMenu}>
+                        <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false}>
+                          {['', ...options].map((option) => (
+                            <TouchableOpacity
+                              key={option || 'all'}
+                              onPress={() => {
+                                setFilters((current) => ({ ...current, [key]: option, ...(key === 'school' ? { level: '', department: '' } : {}), ...(key === 'level' ? { department: '' } : {}) }));
+                                setActiveFilterDropdown(null);
+                              }}
+                              style={[s.filterDropdownOption, filters[key] === option && s.filterDropdownOptionActive]}
+                            >
+                              <Text style={[s.filterDropdownOptionText, filters[key] === option && s.filterDropdownOptionTextActive]}>{option || `All ${label.toLowerCase()}s`}</Text>
+                              {filters[key] === option ? <Ionicons name="checkmark-circle" size={18} color={T.indigo} /> : null}
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    ) : null}
                   </View>
                 ))}
-                <TouchableOpacity style={s.primaryBtn} onPress={() => setShowFilters(false)}><Ionicons name="checkmark" size={18} color={T.white} /><Text style={s.primaryBtnText}>Show {filteredCourses.length} papers</Text></TouchableOpacity>
+                <TouchableOpacity style={[s.primaryBtn, { marginTop: 6 }]} onPress={() => { setActiveFilterDropdown(null); setShowFilters(false); }}><Ionicons name="checkmark" size={18} color={T.white} /><Text style={s.primaryBtnText}>Show {filteredCourses.length} papers</Text></TouchableOpacity>
               </ScrollView>
             </Pressable>
           </Pressable>
