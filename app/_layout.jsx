@@ -20,6 +20,7 @@ import * as Linking from 'expo-linking';
 import '@/global.css';
 import { AuthProvider, hasRequiredProfileDetails, useAuth } from '../context/AuthContext';
 import { parseDeepLink, readPendingDeepLink, clearPendingDeepLink, savePendingDeepLink } from '../utils/deepLink';
+import { captureReferralLink } from '../src/shared/services/referrals';
 import { AIProvider } from '../src/shared/context/AIContext';
 import RoleGuard from '../components/RoleGuard';
 import { PushNotificationBootstrap } from '../hooks/usePushNotifications';
@@ -88,9 +89,13 @@ function AppContent() {
 
   useEffect(() => {
     const handleUrl = async (url) => {
+      const state = deepLinkStateRef.current;
+      await captureReferralLink(url, {
+        persist: !state.user,
+        source: url.startsWith('unihelp://') ? 'android_app_link' : 'android_app_link',
+      });
       const match = parseDeepLink(url);
       if (!match) return;
-      const state = deepLinkStateRef.current;
 
       const key = JSON.stringify(match);
       const now = Date.now();

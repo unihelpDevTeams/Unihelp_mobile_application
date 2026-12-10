@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import { auth, db } from '../../firebase/config';
 import { deleteProfileMedia, putJson, uploadFeatureMedia } from '../shared/services/backend';
+import { submitPendingReferralAttribution } from '../shared/services/referrals';
 
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const CLOUDINARY_HOST_PATTERN = /cloudinary\.com/i;
@@ -221,6 +222,12 @@ export async function createCompleteAccount(formData) {
         '[Signup] Firebase profile was created, but PostgreSQL profile sync failed. A later authenticated profile refresh can retry from the saved Firebase profile:',
         { status: error?.status || null, message: error?.message || String(error) }
       );
+    }
+
+    try {
+      await submitPendingReferralAttribution();
+    } catch (error) {
+      console.warn('[Signup] Referral attribution will be retried after sign-in:', error?.message || error);
     }
 
     return credential;
