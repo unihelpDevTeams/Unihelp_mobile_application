@@ -88,6 +88,18 @@ export async function getPendingReferralCode() {
   }
 }
 
+export async function resolveReferralCode(referralCode) {
+  if (!isReferralCode(referralCode)) return null
+  try {
+    const response = await fetch(`${getApiUrl()}/api/partners/referrals/resolve?code=${encodeURIComponent(referralCode)}`)
+    if (!response.ok) return null
+    return await response.json()
+  } catch (error) {
+    console.warn('[Referral] Could not resolve partner name:', error?.message || error)
+    return null
+  }
+}
+
 export async function submitPendingReferralAttribution() {
   const referralCode = await getPendingReferralCode()
   if (!referralCode) return null
@@ -97,7 +109,7 @@ export async function submitPendingReferralAttribution() {
     if (result?.success) await AsyncStorage.removeItem(PENDING_REFERRAL_KEY)
     return result
   } catch (error) {
-    if (error?.status === 404 || error?.status === 409) {
+    if (error?.responseData?.code === 'REFERRAL_NOT_NEW_USER') {
       await AsyncStorage.removeItem(PENDING_REFERRAL_KEY)
     }
     throw error

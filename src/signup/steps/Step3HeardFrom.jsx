@@ -17,6 +17,7 @@ import { db } from '../../../firebase/config';
 import { spacing, borderRadius } from '../../shared/theme';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { useThemeStyles } from '../../shared/theme/createStyles';
+import { getPendingReferralCode, resolveReferralCode } from '../../shared/services/referrals';
 
 // if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
 //   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -144,6 +145,24 @@ export default function Step3HeardFrom({ formData, errors, updateField }) {
   const [fetchError, setFetchError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [searchText, setSearchText] = useState('');
+  const [referralSource, setReferralSource] = useState(null);
+  const referralApplied = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadReferralSource = async () => {
+      const code = await getPendingReferralCode();
+      const resolved = code ? await resolveReferralCode(code) : null;
+      if (cancelled || !resolved?.organizationName) return;
+      setReferralSource({ ...resolved, name: resolved.organizationName });
+      if (!formData.heardFrom && !referralApplied.current) {
+        referralApplied.current = true;
+        updateField('heardFrom', resolved.organizationName);
+      }
+    };
+    loadReferralSource();
+    return () => { cancelled = true; };
+  }, [formData.heardFrom, updateField]);
 
   useEffect(() => {
     const q = query(collection(db, 'marketingSources'), where('active', '==', true));
@@ -187,13 +206,21 @@ export default function Step3HeardFrom({ formData, errors, updateField }) {
         icon: source.icon || byName.get(name.toLowerCase())?.icon,
       });
     });
+    if (referralSource?.name) {
+      byName.set(referralSource.name.toLowerCase(), {
+        ...referralSource,
+        category: 'Partner referral',
+        description: 'Verified UniHelp partnership referral',
+        icon: 'people-outline',
+      });
+    }
     const all = Array.from(byName.values());
     const other = all.filter((source) => source.name.toLowerCase() === 'other');
     const rest = all
       .filter((source) => source.name.toLowerCase() !== 'other')
       .sort((a, b) => a.name.localeCompare(b.name));
     return [...rest, ...other];
-  }, [remoteSources]);
+  }, [remoteSources, referralSource]);
 
   const filteredOptions = useMemo(() => {
     const search = searchText.trim().toLowerCase();
