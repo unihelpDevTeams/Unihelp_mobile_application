@@ -193,12 +193,15 @@ const uploadLocalFileMultipart = async (path, uri, fieldName, mimeType, paramete
   // makes some Android devices send an unreadable body, leaving multer with no
   // `file` even though a user selected one.
   delete headers['Content-Type'];
+  const normalizedParameters = Object.fromEntries(
+    Object.entries(parameters).map(([key, value]) => [key, String(value ?? '')])
+  );
   const result = await FileSystem.uploadAsync(`${getApiUrl()}${path}`, uri, {
     httpMethod: 'POST',
     uploadType: FileSystem.FileSystemUploadType.MULTIPART,
     fieldName,
     mimeType,
-    parameters,
+    parameters: normalizedParameters,
     headers,
   });
   const data = JSON.parse(result.body || '{}');

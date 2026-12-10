@@ -8,6 +8,7 @@ import {
   Modal,
   BackHandler,
   Pressable,
+  Platform,
   Text,
   TextInput,
   View,
@@ -20,7 +21,7 @@ import * as Linking from 'expo-linking';
 import '@/global.css';
 import { AuthProvider, hasRequiredProfileDetails, useAuth } from '../context/AuthContext';
 import { parseDeepLink, readPendingDeepLink, clearPendingDeepLink, savePendingDeepLink } from '../utils/deepLink';
-import { captureReferralLink } from '../src/shared/services/referrals';
+import { captureInstallReferral, captureReferralLink } from '../src/shared/services/referrals';
 import { AIProvider } from '../src/shared/context/AIContext';
 import RoleGuard from '../components/RoleGuard';
 import { PushNotificationBootstrap } from '../hooks/usePushNotifications';
@@ -88,11 +89,15 @@ function AppContent() {
   }, [profile, profileSyncing, router, user?.uid, user?.emailVerified]);
 
   useEffect(() => {
+    captureInstallReferral().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const handleUrl = async (url) => {
       const state = deepLinkStateRef.current;
       await captureReferralLink(url, {
         persist: !state.user,
-        source: url.startsWith('unihelp://') ? 'android_app_link' : 'android_app_link',
+        source: Platform.OS === 'ios' ? 'ios_app_link' : Platform.OS === 'web' ? 'web' : 'android_app_link',
       });
       const match = parseDeepLink(url);
       if (!match) return;

@@ -1568,7 +1568,7 @@ export default function NewsFeedPage() {
   // as "Posting…". On success it is swapped for the real post; on failure it
   // is removed and the draft is restored so nothing is lost.
   const createPost = async () => {
-    if (posting || !content.trim() || (['image', 'video'].includes(postType) && !selectedImage)) return;
+    if (posting || (!content.trim() && !selectedImage) || (['image', 'video'].includes(postType) && !selectedImage)) return;
     if (postType === 'video' && !isPremiumActive(profile)) {
       Alert.alert('Premium feature', 'Video posts are available to Premium users.');
       return;
@@ -2309,7 +2309,7 @@ export default function NewsFeedPage() {
     );
   };
 
-  const canSubmit = content.trim().length > 0 && !(['image', 'video'].includes(postType) && !selectedImage);
+  const canSubmit = (content.trim().length > 0 || Boolean(selectedImage)) && !(['image', 'video'].includes(postType) && !selectedImage);
   const activeFilters = [
     mineOnly ? 'My posts' : null,
     typeFilter !== 'all' ? labelOf(TYPE_FILTERS, typeFilter) : null,

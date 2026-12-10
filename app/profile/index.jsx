@@ -408,6 +408,9 @@ const formatPostDate = (value) => {
 export default function ProfileScreen() {
   const router = useRouter();
   const { edit } = useLocalSearchParams();
+  // The app-level incomplete-profile guard opens this screen with replace(),
+  // so there is no previous stack entry for router.back() to return to.
+  const startupEditRef = useRef(String(edit) === '1');
   const { user, profile, profileSyncing, refreshProfile, logout } = useAuth();
   const { colors, isDark, themeMode, setTheme } = useTheme();
   const [saving, setSaving] = useState(false);
@@ -1481,7 +1484,12 @@ export default function ProfileScreen() {
   };
 
   return (
-    <ScreenShell title="Profile" subtitle="University student" showBack>
+    <ScreenShell
+      title="Profile"
+      subtitle="University student"
+      showBack
+      onBack={startupEditRef.current ? () => router.replace('/(tabs)') : undefined}
+    >
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}

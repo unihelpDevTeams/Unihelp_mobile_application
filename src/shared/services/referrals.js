@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as Crypto from 'expo-crypto'
+import * as Application from 'expo-application'
 import { getApiUrl, postJson } from './backend'
 
 const PENDING_REFERRAL_KEY = '@unihelp_pending_referral_v1'
 const VISITOR_ID_KEY = '@unihelp_referral_visitor_v1'
+const INSTALL_REFERRER_PROCESSED_KEY = '@unihelp_install_referrer_processed_v1'
 const REFERRAL_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 const isReferralCode = (value) => /^[A-Za-z0-9_-]{4,32}$/.test(String(value || ''))
@@ -17,25 +19,56 @@ async function getVisitorId() {
   return visitorId
 }
 
+async function savePendingCode(code) {
+  await AsyncStorage.setItem(PENDING_REFERRAL_KEY, JSON.stringify({ code: code.toUpperCase(), capturedAt: Date.now() }))
+}
+
+async function recordClick(code, source, suppliedVisitorId) {
+  const visitorId = suppliedVisitorId || await getVisitorId()
+  try {
+    await fetch(`${getApiUrl()}/api/partners/referrals/click`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ referralCode: code, visitorId, source }),
+    })
+  } catch (error) {
+    console.warn('[Referral] Could not record referral click:', error?.message || error)
+  }
+}
+
 export async function captureReferralLink(rawUrl, { source = 'android_app_link', persist = true } = {}) {
   try {
     const parsedUrl = new URL(String(rawUrl))
     const code = parsedUrl.searchParams.get('ref')?.trim()
     if (!isReferralCode(code)) return null
 
-    if (persist) {
-      await AsyncStorage.setItem(PENDING_REFERRAL_KEY, JSON.stringify({ code: code.toUpperCase(), capturedAt: Date.now() }))
-    }
-
-    const visitorId = await getVisitorId()
-    await fetch(`${getApiUrl()}/api/partners/referrals/click`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ referralCode: code, visitorId, source }),
-    })
+    if (persist) await savePendingCode(code)
+    const visitorId = parsedUrl.searchParams.get('vid') || undefined
+    void recordClick(code.toUpperCase(), source, visitorId)
     return code.toUpperCase()
   } catch (error) {
     console.warn('[Referral] Could not capture referral link:', error?.message || error)
+    return null
+  }
+}
+
+export async function captureInstallReferral() {
+  if (Application.applicationId !== 'com.zenithdev.unihelp') return null
+  try {
+    if (await AsyncStorage.getItem(INSTALL_REFERRER_PROCESSED_KEY)) return null
+    const rawReferrer = await Application.getInstallReferrerAsync()
+    const params = new URLSearchParams(String(rawReferrer || '').replace(/^\?/, ''))
+    const code = params.get('ref')?.trim()
+    if (!isReferralCode(code)) return null
+    await savePendingCode(code)
+    const visitorId = params.get('vid') || undefined
+    if (!visitorId) await recordClick(code.toUpperCase(), 'android_install_referrer')
+    await AsyncStorage.setItem(INSTALL_REFERRER_PROCESSED_KEY, '1')
+    return code.toUpperCase()
+  } catch (error) {
+    if (!String(error?.code || '').includes('INSTALL_REFERRER_UNAVAILABLE')) {
+      console.warn('[Referral] Play install referrer unavailable:', error?.message || error)
+    }
     return null
   }
 }
