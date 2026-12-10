@@ -80,5 +80,5 @@ export const tabShortcuts = [
   { title: 'Notes', route: '/(tabs)/lectureNotes', icon: 'book' },
   { title: 'Questions', route: '/(tabs)/pastQuestions', icon: 'clipboard' },
   { title: 'Groups', route: '/(tabs)/groups', icon: 'people' },
-  { title: 'Profile', route: '/(tabs)/profile', icon: 'person' },
+  { title: 'Profile', route: '/profile', icon: 'person' },
 ];

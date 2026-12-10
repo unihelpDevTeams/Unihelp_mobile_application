@@ -276,7 +276,6 @@ export default function TabsLayout() {
             />
             <Tabs.Screen name="tools" options={{ title: 'Study Tools', tabBarIcon: ICONS.tools }} />
             <Tabs.Screen name="feed" options={{ href: null }} />
-            <Tabs.Screen name="profile" options={{ href: null }} />
           </Tabs>
         </Animated.View>
         {challengeBadgeVisible && currentIndex !== -1 ? (

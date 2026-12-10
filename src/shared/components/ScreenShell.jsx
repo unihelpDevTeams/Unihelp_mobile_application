@@ -521,10 +521,9 @@ export default function ScreenShell({
         onClose={() => setMenuOpen(false)}
         onNavigate={(route) => {
           setMenuOpen(false);
-          // Profile is inside the tabs route group. Use the group-qualified
-          // path so it cannot be confused with the standalone profile/danger
-          // stack route on platforms with strict route resolution.
-          if (route === '/profile') router.push({ pathname: '/(tabs)/profile' });
+          // Profile is now a standalone app/profile route alongside
+          // profile/danger, so all profile navigation uses the same path.
+          if (route === '/profile') router.push({ pathname: '/profile' });
           else router.navigate(route);
         }}
         sections={filteredMenuSections}
@@ -532,7 +531,7 @@ export default function ScreenShell({
         onProfilePress={() => {
           setMenuOpen(false);
           if (onProfilePress) onProfilePress();
-          else router.push({ pathname: '/(tabs)/profile' });
+          else router.push({ pathname: '/profile' });
         }}
         onLogout={confirmLogout}
         footerNote={menuFooterNote}

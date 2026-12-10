@@ -22,7 +22,6 @@ import { useThemeStyles } from '../../src/shared/theme/createStyles';
 import ScreenShell from '../../src/shared/components/ScreenShell';
 import EvosAura from '../../src/shared/components/EvosAura';
 import Footer from '../../components/Footer';
-import DailyStreakBanner from '../../src/shared/components/DailyStreakBanner';
 import ConfirmDialog from '../../src/shared/components/ConfirmDialog';
 import DraggableBottomSheet from '../../src/shared/components/DraggableBottomSheet';
 import SchoolTypeFilter from '../../src/shared/components/SchoolTypeFilter';
@@ -856,9 +855,9 @@ export default function ProfileScreen() {
   }, [loadFriendCount, loadStats, loadStreakAndChallenge, loadProfilePosts, profileView]);
 
   const initials = useMemo(() => {
-    const source = form.displayName || form.username || user?.email || 'S';
+    const source = initialForm.displayName || initialForm.username || user?.email || 'S';
     return source.trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('') || 'S';
-  }, [form.displayName, form.username, user?.email]);
+  }, [initialForm.displayName, initialForm.username, user?.email]);
 
   const profilePhoto = profile?.photoURL || profile?.photo || user?.photoURL || '';
   const profilePhotoThumb = profile?.photoThumb || profilePhoto;
@@ -866,10 +865,11 @@ export default function ProfileScreen() {
   const isAdmin =
     profile?.admin === true ||
     user?.email?.trim().toLowerCase() === 'iadejuwon77@gmail.com';
-  const totalUploads = stats.listings;
+  const totalUploads = stats.listings + stats.groups;
 
   // Profile completeness meter
   const completion = useMemo(() => {
+    const form = initialForm;
     const checks = [
       { done: !!profilePhoto, hint: 'Add a profile photo — tap your avatar.' },
       { done: !!profileCover, hint: 'Add a cover photo to make your profile yours.' },
@@ -888,13 +888,13 @@ export default function ProfileScreen() {
       pct: Math.round((doneCount / checks.length) * 100),
       hint: checks.find((c) => !c.done)?.hint || '',
     };
-  }, [form, profilePhoto, profileCover]);
+  }, [initialForm, profilePhoto, profileCover]);
 
   const infoChips = [
-    form.school && { icon: 'school-outline', text: form.school },
-    form.department && { icon: 'library-outline', text: form.department },
-    form.level && { icon: 'ribbon-outline', text: form.level },
-    form.location && { icon: 'location-outline', text: form.location },
+    initialForm.school && { icon: 'school-outline', text: initialForm.school },
+    initialForm.department && { icon: 'library-outline', text: initialForm.department },
+    initialForm.level && { icon: 'ribbon-outline', text: initialForm.level },
+    initialForm.location && { icon: 'location-outline', text: initialForm.location },
   ].filter(Boolean);
 
   const setField = (key, value) => setForm((current) => ({ ...current, [key]: value }));
@@ -1043,6 +1043,7 @@ export default function ProfileScreen() {
       await saveUserProfile({
         username: trimmedUsername,
         displayName: trimmedName,
+        usernameLower: trimmedUsername.toLowerCase(),
         firstName,
         lastName: lastNameParts.join(' '),
         school: form.school.trim(), department: form.department.trim(),
@@ -1096,54 +1097,6 @@ export default function ProfileScreen() {
   ];
 
   // ---- Sheet content renderers -------------------------------------------
-
-  const renderMoreSheet = () => (
-    <View>
-      <Pressable onPress={() => setSheet(SHEET.MEDIA)} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Media download settings">
-        <View style={styles.sheetIconWrap}><Ionicons name="download-outline" size={16} color={colors.ink} /></View>
-        <Text style={styles.sheetRowTitle}>Media download settings</Text>
-      </Pressable>
-      <View style={styles.sheetDivider} />
-      <Pressable onPress={() => goTo('/notifications')} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Notifications">
-        <View style={styles.sheetIconWrap}><Ionicons name="notifications-outline" size={16} color={colors.ink} /></View>
-        <Text style={styles.sheetRowTitle}>Notifications</Text>
-      </Pressable>
-      <View style={styles.sheetDivider} />
-      <Pressable onPress={() => setSheet(SHEET.APPEARANCE)} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Appearance">
-        <View style={styles.sheetIconWrap}><Ionicons name={isDark ? 'moon-outline' : 'sunny-outline'} size={16} color={colors.ink} /></View>
-        <Text style={styles.sheetRowTitle}>Appearance</Text>
-      </Pressable>
-      <View style={styles.sheetDivider} />
-      <Pressable onPress={() => goTo('/support')} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Help and support">
-        <View style={styles.sheetIconWrap}><Ionicons name="help-circle-outline" size={16} color={colors.ink} /></View>
-        <Text style={styles.sheetRowTitle}>Help & Support</Text>
-      </Pressable>
-      <Pressable onPress={shareProfile} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Invite a friend">
-        <View style={styles.sheetIconWrap}><Ionicons name="person-add-outline" size={16} color={colors.ink} /></View>
-        <Text style={styles.sheetRowTitle}>Invite a Friend</Text>
-      </Pressable>
-
-      {isAdmin ? (
-        <>
-          <View style={styles.sheetDivider} />
-          <Pressable onPress={() => goTo('/adminpanel')} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Admin panel">
-            <View style={styles.sheetIconWrap}><Ionicons name="shield-checkmark-outline" size={16} color={colors.brand} /></View>
-            <Text style={styles.sheetRowTitle}>Admin Panel</Text>
-          </Pressable>
-          <Pressable onPress={() => goTo('/adminpanel/support-center')} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Support center">
-            <View style={styles.sheetIconWrap}><Ionicons name="headset-outline" size={16} color={colors.brand} /></View>
-            <Text style={styles.sheetRowTitle}>Support Center</Text>
-          </Pressable>
-        </>
-      ) : null}
-
-      <View style={styles.sheetDivider} />
-      <Pressable onPress={confirmSignOut} style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Sign out">
-        <View style={[styles.sheetIconWrap, styles.sheetIconWrapDanger]}><Ionicons name="log-out-outline" size={16} color={colors.red} /></View>
-        <Text style={[styles.sheetRowTitle, styles.sheetRowTitleDanger]}>Sign out</Text>
-      </Pressable>
-    </View>
-  );
 
   const renderAppearanceSheet = () => (
     <View style={styles.segmentRow}>
@@ -1404,6 +1357,11 @@ export default function ProfileScreen() {
 
   const renderEditProfileSheet = () => (
     <View>
+      {status?.type === 'error' ? (
+        <View style={[styles.toast, styles.toastError]} accessibilityRole="alert">
+          <Text style={[styles.toastText, styles.toastTextError]}>{status.text}</Text>
+        </View>
+      ) : null}
       {fields.map((field, idx) => {
         const hasValue = !!form[field.key];
         const displayValue = field.key === 'gender'
@@ -1418,7 +1376,7 @@ export default function ProfileScreen() {
             style={({ pressed }) => [styles.editFieldRow, idx !== fields.length - 1 && styles.rowDivider, pressed && styles.rowPressed]}
             accessibilityRole="button"
             accessibilityLabel={`Edit ${field.label}`}
-            accessibilityValue={{ text: hasValue ? displayValue : 'Not set' }}
+            accessibilityValue={{ text: hasValue ? displayValue : 'Not set' }} 
           >
             <View style={styles.sheetIconWrap}>
               <Ionicons name={field.icon} size={15} color={colors.brand} />
@@ -1462,6 +1420,36 @@ export default function ProfileScreen() {
     [SHEET.EDIT_FIELD]: { title: editingField?.label || 'Edit', subtitle: editingKey === 'dateOfBirth' ? 'Scroll each wheel to choose' : null },
   };
 
+  const open = (key) => () => setSheet(key);
+  const visit = (path) => () => router.navigate(path);
+  const menuGroups = [
+    ['Account', [
+      ['create-outline', 'Edit profile', open(SHEET.EDIT_PROFILE)],
+      ['star-outline', 'My plan', open(SHEET.PLAN), premiumActive ? 'Premium' : 'Standard'],
+    ]],
+    ['Activity', [
+      ['flash-outline', 'My progress', open(SHEET.PROGRESS)],
+      ['cloud-upload-outline', 'My uploads', open(SHEET.UPLOADS), statsLoading ? '' : String(totalUploads)],
+    ]],
+    ['Preferences', [
+      ['notifications-outline', 'Notifications', visit('/notifications')],
+      [isDark ? 'moon-outline' : 'sunny-outline', 'Appearance', open(SHEET.APPEARANCE)],
+      ['download-outline', 'Media downloads', open(SHEET.MEDIA)],
+    ]],
+    ['Support', [
+      ['help-circle-outline', 'Help and support', visit('/support')],
+      ['person-add-outline', 'Invite a friend', shareProfile],
+    ]],
+    isAdmin && ['Admin', [
+      ['shield-checkmark-outline', 'Admin panel', visit('/adminpanel')],
+      ['headset-outline', 'Support center', visit('/adminpanel/support-center')],
+    ]],
+    ['Sign out and deletion', [
+      ['log-out-outline', 'Sign out', confirmSignOut],
+      ['person-remove-outline', 'Delete account', visit('/profile/danger'), '', true],
+    ]],
+  ].filter(Boolean);
+
   const activeMeta = sheetMeta[sheet] || {};
 
   const renderProfilePosts = () => {
@@ -1499,17 +1487,6 @@ export default function ProfileScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.brand} />}
       >
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={() => setSheet(SHEET.MORE)}
-            style={({ pressed }) => [styles.moreButton, pressed && styles.moreButtonPressed]}
-            accessibilityRole="button"
-            accessibilityLabel="More options"
-          >
-            <Ionicons name="ellipsis-vertical" size={18} color={colors.ink} />
-          </Pressable>
-        </View>
-
         {/* IDENTITY HEADER */}
         <View style={[styles.identity, { opacity: profile ? 1 : 0 }]}>
 
@@ -1567,7 +1544,7 @@ export default function ProfileScreen() {
 
           <View style={styles.identityTextWrap}>
             <View style={styles.identityNameRow}>
-              <Text style={styles.identityName} numberOfLines={1}>{form.displayName || 'Student profile'}</Text>
+              <Text style={styles.identityName} numberOfLines={1}>{initialForm.displayName || 'Student profile'}</Text>
               {premiumActive ? (
                 <Ionicons name="checkmark-circle" size={18} color={colors.brand} accessibilityLabel="Verified Premium student" />
               ) : null}
@@ -1590,7 +1567,7 @@ export default function ProfileScreen() {
             ) : null}
             {challengeStats?.rank ? (
               <Pressable onPress={() => setSheet(SHEET.PROGRESS)} style={[styles.pill, { backgroundColor: colors.orangeLight }]} accessibilityRole="button" accessibilityLabel="View progress">
-                <Ionicons name="flame-outline" size={12} color={colors.orange} />
+                <Ionicons name="trophy-outline" size={12} color={colors.orange} />
                 <Text style={[styles.pillText, { color: colors.orange }]}>{challengeStats.rank}</Text>
               </Pressable>
             ) : null}
@@ -1633,7 +1610,7 @@ export default function ProfileScreen() {
             accessibilityState={{ selected: profileView === 'posts' }}
           >
             <Ionicons name="newspaper-outline" size={16} color={profileView === 'posts' ? colors.onBrand : colors.textSecondary} />
-            <Text style={[styles.profileTabText, profileView === 'posts' && styles.profileTabTextActive]}>Posted Feed</Text>
+            <Text style={[styles.profileTabText, profileView === 'posts' && styles.profileTabTextActive]}>Posts</Text>
           </Pressable>
         </View>
 
@@ -1689,7 +1666,7 @@ export default function ProfileScreen() {
               </Pressable>
             ) : null}
 
-            {form.bio.trim() ? (
+            {initialForm.bio.trim() ? (
               <View style={styles.bioCard}>
                 <View style={styles.bioHeader}>
                   <Text style={styles.bioTitle}>About</Text>
@@ -1697,66 +1674,33 @@ export default function ProfileScreen() {
                     <Text style={styles.bioEdit}>Edit</Text>
                   </Pressable>
                 </View>
-                <Text style={styles.bioText}>{form.bio.trim()}</Text>
+                <Text style={styles.bioText}>{initialForm.bio.trim()}</Text>
               </View>
             ) : null}
 
-            <DailyStreakBanner
-              streakCount={streakCount}
-              streakDates={streakDates}
-              onPress={() => router.navigate('/streak')}
-              onStudyNow={() => router.navigate('/streak')}
-            />
-
-            <Text style={styles.groupLabel}>Account</Text>
-            <View style={styles.groupCard}>
-              <Pressable onPress={() => setSheet(SHEET.EDIT_PROFILE)} style={({ pressed }) => [styles.listRow, styles.rowDivider, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Edit profile">
-                <View style={styles.rowIconSm}><Ionicons name="create-outline" size={17} color={colors.brand} /></View>
-                <View style={styles.rowTextWrap}>
-                  <Text style={styles.rowTitle}>Edit Profile</Text>
-                  <Text style={styles.rowSubtitle} numberOfLines={1}>{form.school || form.department || 'Add your details'}</Text>
+            {menuGroups.map(([title, rows]) => (
+              <View key={title}>
+                <Text style={styles.groupLabel}>{title}</Text>
+                <View style={styles.groupCard}>
+                  {rows.map(([icon, label, onPress, value, danger], index) => (
+                    <Pressable
+                      key={label}
+                      onPress={onPress}
+                      accessibilityRole="button"
+                      accessibilityLabel={label}
+                      style={({ pressed }) => [styles.listRow, index < rows.length - 1 && styles.rowDivider, pressed && styles.rowPressed]}
+                    >
+                      <View style={[styles.rowIconSm, danger && styles.rowIconDanger]}>
+                        <Ionicons name={icon} size={17} color={danger ? colors.red : colors.brand} />
+                      </View>
+                      <Text style={[styles.rowTitle, { flex: 1 }, danger && { color: colors.red }]}>{label}</Text>
+                      {value ? <Text style={styles.rowTrailingText}>{value}</Text> : null}
+                      <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
+                    </Pressable>
+                  ))}
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
-              </Pressable>
-
-              <Pressable onPress={() => setSheet(SHEET.PLAN)} style={({ pressed }) => [styles.listRow, styles.rowDivider, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="My plan">
-                <View style={[styles.rowIconSm, { backgroundColor: colors.goldLight }]}><Ionicons name="star-outline" size={17} color={colors.gold} /></View>
-                <Text style={[styles.rowTitle, { flex: 1 }]}>My Plan</Text>
-                <Text style={styles.rowTrailingText}>{premiumActive ? 'Premium' : 'Standard'}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
-              </Pressable>
-
-              <Pressable onPress={() => setSheet(SHEET.PROGRESS)} style={({ pressed }) => [styles.listRow, styles.rowDivider, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="My progress">
-                <View style={[styles.rowIconSm, { backgroundColor: colors.orangeLight }]}><Ionicons name="flash-outline" size={17} color={colors.orange} /></View>
-                <View style={styles.rowTextWrap}>
-                  <Text style={styles.rowTitle}>My Progress</Text>
-                  <Text style={styles.rowSubtitle}>{streakCount > 0 ? `${streakCount} day streak` : 'XP, streak & accuracy'}</Text>
-                </View>
-                {streakCount > 0 ? (
-                  <View style={styles.rowBadge}><Text style={styles.rowBadgeText}>{streakCount}🔥</Text></View>
-                ) : null}
-                <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
-              </Pressable>
-
-              <Pressable onPress={() => setSheet(SHEET.UPLOADS)} style={({ pressed }) => [styles.listRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="My uploads">
-                <View style={[styles.rowIconSm, { backgroundColor: colors.blueLight }]}><Ionicons name="cloud-upload-outline" size={17} color={colors.blue} /></View>
-                <Text style={[styles.rowTitle, { flex: 1 }]}>My Uploads</Text>
-                {!statsLoading ? <Text style={styles.rowTrailingText}>{totalUploads}</Text> : <ActivityIndicator size="small" color={colors.brand} style={{ marginRight: 4 }} />}
-                <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
-              </Pressable>
-            </View>
-
-            <Text style={styles.groupLabel}>Danger zone</Text>
-            <View style={styles.groupCard}>
-              <Pressable onPress={() => router.navigate('/profile/danger')} style={({ pressed }) => [styles.listRow, pressed && styles.rowPressed]} accessibilityRole="button" accessibilityLabel="Open danger zone">
-                <View style={[styles.rowIconSm, styles.rowIconDanger]}><Ionicons name="person-remove-outline" size={17} color={colors.red} /></View>
-                <View style={styles.rowTextWrap}>
-                  <Text style={[styles.rowTitle, { color: colors.red }]}>Delete Account</Text>
-                  <Text style={styles.rowSubtitle}>Delete account and activity history</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.greyLight} />
-              </Pressable>
-            </View>
+              </View>
+            ))}
 
             <Footer
               title="Unihelp"
@@ -1772,13 +1716,13 @@ export default function ProfileScreen() {
       {/* SINGLE SHARED SHEET — content swaps based on `sheet` */}
       <DraggableBottomSheet
         visible={sheet !== SHEET.NONE}
-        onClose={() => closeSheet()}
+        onClose={() => (sheet === SHEET.EDIT_FIELD ? backToEditProfile() : closeSheet())}
         title={activeMeta.title}
         subtitle={activeMeta.subtitle}
         keyboardAvoiding={sheet === SHEET.EDIT_PROFILE || sheet === SHEET.EDIT_FIELD}
         onBack={sheet === SHEET.EDIT_FIELD ? backToEditProfile : undefined}
       >
-        {sheet === SHEET.MORE && renderMoreSheet()}
+        
         {sheet === SHEET.APPEARANCE && renderAppearanceSheet()}
         {sheet === SHEET.MEDIA && renderMediaPreferencesSheet()}
         {sheet === SHEET.PLAN && renderPlanSheet()}

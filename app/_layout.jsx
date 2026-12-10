@@ -83,7 +83,7 @@ function AppContent() {
     // parameter and opens its edit sheet directly.
     if (profileRedirectedUidRef.current === user.uid) return;
     profileRedirectedUidRef.current = user.uid;
-    router.replace({ pathname: '/(tabs)/profile', params: { edit: '1' } });
+    router.replace({ pathname: '/profile', params: { edit: '1' } });
   }, [profile, profileSyncing, router, user?.uid, user?.emailVerified]);
 
   useEffect(() => {
