@@ -3,8 +3,9 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BlurTargetView } from 'expo-blur';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   Modal,
   BackHandler,
   Pressable,
@@ -15,6 +16,7 @@ import {
 } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
 import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFonts, Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold, Manrope_800ExtraBold } from '@expo-google-fonts/manrope';
 import { useFonts as useSoraFonts, Sora_400Regular, Sora_500Medium, Sora_600SemiBold, Sora_700Bold, Sora_800ExtraBold } from '@expo-google-fonts/sora';
 import * as Linking from 'expo-linking';
@@ -38,6 +40,37 @@ import { useAppUpdates } from '../hooks/useAppUpdates';
 export const unstable_settings = {
   anchor: '(tabs)',
 };
+
+const PROFILE_REMINDER_KEY = '@unihelp_profile_completion_reminder_v1';
+const PROFILE_REMINDER_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function ProfileCompletionMarquee({ colors, onAction, onDismiss }) {
+  const [translateY] = useState(() => new Animated.Value(-18));
+
+  useEffect(() => {
+    Animated.spring(translateY, { toValue: 0, damping: 18, stiffness: 180, mass: 0.8, useNativeDriver: true }).start();
+  }, [translateY]);
+
+  return (
+    <Animated.View style={{ transform: [{ translateY }], backgroundColor: colors.brandLight, borderBottomWidth: 1, borderBottomColor: colors.brandBorder, paddingHorizontal: 16, paddingVertical: 10 }} accessibilityRole="alert">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand }}>
+          <Text style={{ color: colors.onBrand, fontSize: 16, fontWeight: '900' }}>!</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.textPrimary, fontSize: 13, fontWeight: '900' }}>Finish setting up your profile</Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 11.5, lineHeight: 16, marginTop: 2 }}>Add your school, department and level for the complete UniHelp experience.</Text>
+        </View>
+        <Pressable onPress={onAction} hitSlop={8} style={({ pressed }) => ({ backgroundColor: colors.brand, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, opacity: pressed ? 0.75 : 1 })} accessibilityRole="button" accessibilityLabel="Complete your profile">
+          <Text style={{ color: colors.onBrand, fontSize: 11.5, fontWeight: '900' }}>Complete</Text>
+        </Pressable>
+        <Pressable onPress={onDismiss} hitSlop={8} accessibilityRole="button" accessibilityLabel="Dismiss profile completion reminder">
+          <Text style={{ color: colors.textSecondary, fontSize: 22, lineHeight: 22 }}>×</Text>
+        </Pressable>
+      </View>
+    </Animated.View>
+  );
+}
 
 function AppContent() {
   const { colors, isDark, themeLoaded } = useTheme();
@@ -64,7 +97,8 @@ function AppContent() {
   const [reportError, setReportError] = useState('');
   const lastShakeRef = useRef(0);
   const shakeMagnitudeRef = useRef(0);
-  const profileRedirectedUidRef = useRef(null);
+  const [profileReminderDismissed, setProfileReminderDismissed] = useState(false);
+  const [profileReminderLoadedForUid, setProfileReminderLoadedForUid] = useState(null);
   const seenDeepLinksRef = useRef(new Map());
   const pendingNavigationRef = useRef(null);
   const deepLinkStateRef = useRef(null);
@@ -74,19 +108,45 @@ function AppContent() {
   }, [authLoading, navigationReady, profile, profileSyncing, user]);
 
   useEffect(() => {
-    if (!user?.uid || !user.emailVerified || profileSyncing || profile?._offline) return;
-
-    if (hasRequiredProfileDetails(profile)) {
-      profileRedirectedUidRef.current = null;
-      return;
+    let active = true;
+    if (!user?.uid) {
+      return () => { active = false; };
     }
 
-    // Redirect once per signed-in session. The profile screen receives the
-    // parameter and opens its edit sheet directly.
-    if (profileRedirectedUidRef.current === user.uid) return;
-    profileRedirectedUidRef.current = user.uid;
-    router.replace({ pathname: '/profile', params: { edit: '1' } });
-  }, [profile, profileSyncing, router, user?.uid, user?.emailVerified]);
+    const key = `${PROFILE_REMINDER_KEY}:${user.uid}`;
+    AsyncStorage.getItem(key).then((value) => {
+      if (!active) return;
+      const dismissedAt = Number(value || 0);
+      if (dismissedAt && Date.now() - dismissedAt < PROFILE_REMINDER_SNOOZE_MS) {
+        setProfileReminderDismissed(true);
+      } else {
+        setProfileReminderDismissed(false);
+        if (value) AsyncStorage.removeItem(key).catch(() => {});
+      }
+      setProfileReminderLoadedForUid(user.uid);
+    }).catch(() => {
+      if (active) {
+        setProfileReminderDismissed(false);
+        setProfileReminderLoadedForUid(user.uid);
+      }
+    });
+
+    return () => { active = false; };
+  }, [user?.uid]);
+
+  const profileNeedsCompletion = Boolean(
+    user?.uid && user.emailVerified && profileReminderLoadedForUid === user.uid && !profileSyncing && profile && !profile?._offline && !hasRequiredProfileDetails(profile)
+  );
+
+  const dismissProfileReminder = useCallback(() => {
+    setProfileReminderDismissed(true);
+    if (user?.uid) AsyncStorage.setItem(`${PROFILE_REMINDER_KEY}:${user.uid}`, String(Date.now())).catch(() => {});
+  }, [user]);
+
+  const openProfileCompletion = useCallback(() => {
+    dismissProfileReminder();
+    router.navigate({ pathname: '/profile', params: { edit: '1' } });
+  }, [dismissProfileReminder, router]);
 
   useEffect(() => {
     captureInstallReferral().catch(() => {});
@@ -264,29 +324,36 @@ function AppContent() {
     <ThemeGate>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <BlurTargetView ref={promoBlurTarget} style={{ flex: 1, backgroundColor: colors.canvas }}>
-        <RoleGuard>
-          <Stack
-            initialRouteName="(tabs)"
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: colors.canvas },
-            }}
-          >
-            <Stack.Screen name="(auth)" />
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen name="premium/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="profile/danger" options={{ presentation: 'card' }} />
-            <Stack.Screen name="search/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="saved/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="downloads/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="offline-center" options={{ presentation: 'card' }} />
-            <Stack.Screen name="leaderboard/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="achievements/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="rewards/index" options={{ presentation: 'card' }} />
-            <Stack.Screen name="payment-success/index" options={{ presentation: 'modal' }} />
-            <Stack.Screen name="stickers/create" options={{ presentation: 'card' }} />
-          </Stack>
-        </RoleGuard>
+        <View style={{ flex: 1 }}>
+          {profileNeedsCompletion && !profileReminderDismissed ? (
+            <ProfileCompletionMarquee colors={colors} onAction={openProfileCompletion} onDismiss={dismissProfileReminder} />
+          ) : null}
+          <View style={{ flex: 1 }}>
+            <RoleGuard>
+              <Stack
+                initialRouteName="(tabs)"
+                screenOptions={{
+                  headerShown: false,
+                  contentStyle: { backgroundColor: colors.canvas },
+                }}
+              >
+                <Stack.Screen name="(auth)" />
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="premium/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="profile/danger" options={{ presentation: 'card' }} />
+                <Stack.Screen name="search/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="saved/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="downloads/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="offline-center" options={{ presentation: 'card' }} />
+                <Stack.Screen name="leaderboard/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="achievements/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="rewards/index" options={{ presentation: 'card' }} />
+                <Stack.Screen name="payment-success/index" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="stickers/create" options={{ presentation: 'card' }} />
+              </Stack>
+            </RoleGuard>
+          </View>
+        </View>
       </BlurTargetView>
       <PromoSpotlight
         promo={promo}
