@@ -78,13 +78,7 @@ export default function Step4Confirmation({ formData, onEditStep }) {
       </View>
 
       <View style={styles.card}>
-        <SectionHeader title="How you found Unihelp" step={3} onEdit={() => onEditStep(3)} styles={styles} colors={colors} />
-        <SummaryRow label="Source" value={formData.heardFrom} styles={styles} colors={colors} />
-        <SummaryRow label="Source details" value={formData.heardFromOther} styles={styles} colors={colors} />
-      </View>
-
-      <View style={styles.card}>
-        <SectionHeader title="Profile" step={4} onEdit={() => onEditStep(4)} styles={styles} colors={colors} />
+        <SectionHeader title="Profile" step={3} onEdit={() => onEditStep(3)} styles={styles} colors={colors} />
         <SummaryRow label="Bio" value={formData.bio} styles={styles} colors={colors} />
         <SummaryRow
           label="Gender"

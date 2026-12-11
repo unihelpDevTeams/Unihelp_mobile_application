@@ -16,7 +16,7 @@ import {
 } from 'firebase/auth';
 import { auth, db } from '../../firebase/config';
 import { deleteProfileMedia, putJson, uploadFeatureMedia } from '../shared/services/backend';
-import { submitPendingReferralAttribution } from '../shared/services/referrals';
+import { savePendingReferralCode, submitPendingReferralAttribution } from '../shared/services/referrals';
 
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const CLOUDINARY_HOST_PATTERN = /cloudinary\.com/i;
@@ -122,9 +122,10 @@ export async function createCompleteAccount(formData) {
     interests,
     gender,
     dateOfBirth,
-    heardFrom,
-    heardFromOther,
+    referralCode,
   } = formData;
+
+  if (referralCode) await savePendingReferralCode(referralCode);
 
   // Step 1: Create Firebase Auth account
   const credential = await createUserWithEmailAndPassword(auth, email, password);
@@ -187,8 +188,6 @@ export async function createCompleteAccount(formData) {
       interests: interests || [],
       gender: gender || '',
       dateOfBirth: dateOfBirth || '',
-      heardFrom: heardFrom || '',
-      heardFromOther: heardFromOther || '',
       points: 0,
       xp: 0,
       currentStreak: 0,

@@ -182,15 +182,6 @@ export function validateStep(step, data) {
       break;
     }
     case 3: {
-      if (!data.heardFrom) {
-        errors.heardFrom = 'Please tell us where you heard about UniHelp.';
-      }
-      if ((data.heardFrom === 'Other' || data.heardFrom === 'other') && !String(data.heardFromOther || '').trim()) {
-        errors.heardFromOther = 'Please tell us which source or partner you heard about us from.';
-      }
-      break;
-    }
-    case 4: {
       if (!data.photoURI) {
         errors.photoURI = 'Please add a profile picture to continue.';
       }

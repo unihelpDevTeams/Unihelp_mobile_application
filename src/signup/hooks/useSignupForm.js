@@ -9,6 +9,7 @@ const INITIAL_FORM_DATA = {
   email: '',
   password: '',
   confirmPassword: '',
+  referralCode: '',
   // Step 2
   universityId: '',
   universityName: '',
@@ -17,9 +18,6 @@ const INITIAL_FORM_DATA = {
   faculty: '',
   level: '',
   studentType: 'university',
-  // Step 3
-  heardFrom: '',
-  heardFromOther: '',
   photoURI: null,
   photoURL: '',
   bio: '',
@@ -28,7 +26,7 @@ const INITIAL_FORM_DATA = {
   dateOfBirth: '',
 };
 
-const TOTAL_STEPS = 5;
+const TOTAL_STEPS = 4;
 
 /**
  * Central hook managing multi-step signup form state, validation, and navigation.

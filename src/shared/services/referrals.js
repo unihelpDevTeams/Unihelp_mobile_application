@@ -23,6 +23,16 @@ async function savePendingCode(code) {
   await AsyncStorage.setItem(PENDING_REFERRAL_KEY, JSON.stringify({ code: code.toUpperCase(), capturedAt: Date.now() }))
 }
 
+export async function savePendingReferralCode(code) {
+  const normalized = String(code || '').trim().toUpperCase()
+  if (!isReferralCode(normalized)) {
+    await AsyncStorage.removeItem(PENDING_REFERRAL_KEY)
+    return null
+  }
+  await savePendingCode(normalized)
+  return normalized
+}
+
 async function recordClick(code, source, suppliedVisitorId) {
   const visitorId = suppliedVisitorId || await getVisitorId()
   try {

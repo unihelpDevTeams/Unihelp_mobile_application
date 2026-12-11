@@ -19,9 +19,10 @@ const LABELS = {
   email: 'Email Address',
   password: 'Password',
   confirmPassword: 'Confirm Password',
+  referralCode: 'Partner Referral Code',
 };
 
-export default function Step1BasicInfo({ formData, errors, updateField }) {
+export default function Step1BasicInfo({ formData, errors, updateField, referralStatus, referralOrganization, onReferralBlur }) {
   const [showPassword, setShowPassword] = useState(false);
   const { colors } = useTheme();
   const styles = useThemeStyles((themeColors) => createStyles(themeColors));
@@ -205,6 +206,24 @@ export default function Step1BasicInfo({ formData, errors, updateField }) {
             <Text style={styles.errorText}>{errors.confirmPassword}</Text>
           )}
         </View>
+
+        <View style={styles.field}>
+          <Text style={styles.label}>{LABELS.referralCode} <Text style={styles.optionalLabel}>(Optional)</Text></Text>
+          <TextInput
+            style={[styles.input, errors.referralCode && styles.inputError]}
+            placeholder="e.g. PARTNER2026"
+            placeholderTextColor={colors.greyLight}
+            value={formData.referralCode}
+            onChangeText={(value) => updateField('referralCode', value.toUpperCase())}
+            onBlur={onReferralBlur}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={32}
+          />
+          {referralStatus === 'checking' ? <Text style={styles.helperText}>Checking referral code…</Text> : null}
+          {referralStatus === 'valid' ? <Text style={[styles.helperText, { color: colors.green }]}>Partner: {referralOrganization}</Text> : null}
+          {errors.referralCode ? <Text style={styles.errorText}>{errors.referralCode}</Text> : null}
+        </View>
       </View>
     </View>
   );
@@ -251,6 +270,7 @@ const createStyles = (colors) => ({
     fontSize: 12.5,
     fontWeight: '700',
   },
+  optionalLabel: { color: colors.grey, fontWeight: '500' },
   input: {
     borderWidth: 1,
     borderColor: colors.greyLight,

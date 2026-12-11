@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useEffect, useState } from 'react';
 import { View, SafeAreaView, ScrollView, Pressable, StyleSheet, Text, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -15,11 +15,11 @@ import { createCompleteAccount } from './signupService';
 import { Button } from '../shared/components/Button';
 import Step1BasicInfo from './steps/Step1BasicInfo';
 import Step2AcademicInfo from './steps/Step2AcademicInfo';
-import Step3HeardFrom from './steps/Step3HeardFrom';
 import Step4Profile from './steps/Step3Profile';
 import Step5Confirmation from './steps/Step4Confirmation';
+import { getPendingReferralCode, resolveReferralCode, savePendingReferralCode } from '../shared/services/referrals';
 
-const STEP_LABELS = { 1: 'Basic Information', 2: 'Academic Information', 3: 'Where do you hear us from?', 4: 'Your Profile', 5: 'Confirmation' };
+const STEP_LABELS = { 1: 'Basic Information', 2: 'Academic Information', 3: 'Your Profile', 4: 'Confirmation' };
 
 const getSignupErrorMessage = (error) => {
   const code = error?.code || '';
@@ -41,16 +41,47 @@ export default function SignupFlow() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const { currentStep, formData, errors, updateField, goToStep, setErrors } = useSignupForm();
-  const [loading, setLoading] = React.useState(false);
-  const [submitError, setSubmitError] = React.useState('');
+  const [loading, setLoading] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [referralStatus, setReferralStatus] = useState('idle');
+  const [referralOrganization, setReferralOrganization] = useState('');
   const scrollRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    getPendingReferralCode().then((code) => {
+      if (active && code && !formData.referralCode) updateField('referralCode', code);
+    });
+    return () => { active = false; };
+  }, [formData.referralCode, updateField]);
+
+  const validateReferralCode = useCallback(async () => {
+    const code = String(formData.referralCode || '').trim().toUpperCase();
+    if (!code) {
+      setReferralStatus('idle');
+      setReferralOrganization('');
+      return true;
+    }
+    setReferralStatus('checking');
+    const partner = await resolveReferralCode(code);
+    if (!partner?.valid || !partner?.organizationName) {
+      setReferralStatus('invalid');
+      setReferralOrganization('');
+      setErrors((current) => ({ ...current, referralCode: 'That referral code is not valid. Check it and try again.' }));
+      return false;
+    }
+    setReferralStatus('valid');
+    setReferralOrganization(partner.organizationName);
+    setErrors((current) => { const next = { ...current }; delete next.referralCode; return next; });
+    return true;
+  }, [formData.referralCode, setErrors]);
 
   const handleNext = useCallback(() => {
     setSubmitError('');
     const stepErrors = validateStep(currentStep, formData);
     setErrors(stepErrors);
     if (Object.keys(stepErrors).length > 0) return;
-    if (currentStep < 5) {
+    if (currentStep < 4) {
       goToStep(currentStep + 1);
       scrollRef.current?.scrollTo?.({ y: 0, animated: true });
     }
@@ -58,7 +89,7 @@ export default function SignupFlow() {
 
   const handleSubmit = useCallback(async () => {
     try {
-      const combinedErrors = [1, 2, 3, 4].reduce((allErrors, step) => ({
+      const combinedErrors = [1, 2, 3].reduce((allErrors, step) => ({
         ...allErrors,
         ...validateStep(step, formData),
       }), {});
@@ -67,14 +98,19 @@ export default function SignupFlow() {
           ? 1
           : Object.keys(combinedErrors).some((field) => ['university', 'department', 'studentType', 'level'].includes(field))
             ? 2
-            : Object.keys(combinedErrors).some((field) => ['heardFrom', 'heardFromOther'].includes(field))
-              ? 3
-              : 4;
+            : 3;
         goToStep(firstInvalidStep);
         setErrors(combinedErrors);
         setSubmitError('Please review the highlighted fields before creating your account.');
         return;
       }
+
+      if (!(await validateReferralCode())) {
+        goToStep(1);
+        setSubmitError('Please enter a valid partner referral code or leave it blank.');
+        return;
+      }
+      if (formData.referralCode) await savePendingReferralCode(formData.referralCode);
 
       setLoading(true);
       setSubmitError('');
@@ -88,7 +124,7 @@ export default function SignupFlow() {
     } finally {
       setLoading(false);
     }
-  }, [formData, goToStep, router, setErrors]);
+  }, [formData, goToStep, router, setErrors, validateReferralCode]);
 
   const confirmSubmit = useCallback(() => {
     if (loading) return;
@@ -104,11 +140,10 @@ export default function SignupFlow() {
 
   const renderStep = () => {
     switch (currentStep) {
-      case 1: return <Step1BasicInfo formData={formData} errors={errors} updateField={updateField} />;
+      case 1: return <Step1BasicInfo formData={formData} errors={errors} updateField={updateField} referralStatus={referralStatus} referralOrganization={referralOrganization} onReferralBlur={validateReferralCode} />;
       case 2: return <Step2AcademicInfo formData={formData} errors={errors} updateField={updateField} />;
-      case 3: return <Step3HeardFrom formData={formData} errors={errors} updateField={updateField} />;
-      case 4: return <Step4Profile formData={formData} errors={errors} updateField={updateField} />;
-      case 5: return <Step5Confirmation formData={formData} onEditStep={goToStep} />;
+      case 3: return <Step4Profile formData={formData} errors={errors} updateField={updateField} />;
+      case 4: return <Step5Confirmation formData={formData} onEditStep={goToStep} />;
       default: return null;
     }
   };
@@ -170,9 +205,9 @@ export default function SignupFlow() {
             </Pressable>
           )}
         </View>
-        <ProgressIndicator currentStep={currentStep} totalSteps={5} />
+        <ProgressIndicator currentStep={currentStep} totalSteps={4} />
         <View style={styles.stepLabelContainer}>
-          <Text style={styles.stepLabelEyebrow}>Step {currentStep} of 5</Text>
+          <Text style={styles.stepLabelEyebrow}>Step {currentStep} of 4</Text>
           <Text style={styles.stepLabelTitle}>{STEP_LABELS[currentStep]}</Text>
         </View>
         {submitError && (
@@ -192,7 +227,7 @@ export default function SignupFlow() {
           {currentStep === 1 ? <Text style={{ color: colors.textSecondary, textAlign: 'center', marginTop: 20, fontSize: 12, fontWeight: '700' }}>Create your account with email</Text> : null}
         </ScrollView>
         <View style={styles.actionContainer}>
-          {currentStep === 5
+          {currentStep === 4
             ? <Button label="Create Account" onPress={confirmSubmit} loading={loading} fullWidth icon="checkmark-circle" iconPosition="left" size="lg" />
             : <Button label="Continue" onPress={handleNext} fullWidth icon="arrow-forward" iconPosition="right" size="lg" />}
         </View>

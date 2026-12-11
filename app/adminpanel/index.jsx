@@ -23,7 +23,6 @@ import { collection, getDocs, orderBy, query, limit } from 'firebase/firestore';
 import { COLLECTIONS } from '../../src/shared/firestoreSchema';
 import { getJson, postJson, putJson, deleteJson } from '../../src/shared/services/backend';
 import { blockUser, unblockUser } from '../../services/firestoreSync';
-import MarketingSourcesManager from '../../src/admin/MarketingSourcesManager';
 import PromoSpotlightManager from '../../src/admin/PromoSpotlightManager';
 import HomeHeroCarouselManager from '../../src/admin/HomeHeroCarouselManager';
 import StickerManager from '../../src/admin/StickerManager';
@@ -64,7 +63,6 @@ const ADMIN_NAV_SECTIONS = [
     label: 'Content',
     items: [
       { key: 'pastQuestions', label: 'Past Questions', icon: 'clipboard-outline', description: 'Remove inappropriate past-question documents.' },
-      { key: 'mediaSources', label: 'Media Sources', icon: 'megaphone-outline', description: 'Manage where new students say they heard about UniHelp.' },
     ],
   },
   {
@@ -419,7 +417,7 @@ export default function AdminPanelPage() {
     setOverview((current) => ({ ...current, loading: true, error: '' }));
     setUsersLoading(true);
     try {
-      const [usersResult, engagementResult, marketplaceResult, hostelsResult, pastQuestionsResult, contactResult, reportsResult, suggestionsResult, announcementsResult, sourcesResult, packsResult, stickersResult] =
+      const [usersResult, engagementResult, marketplaceResult, hostelsResult, pastQuestionsResult, contactResult, reportsResult, suggestionsResult, announcementsResult, packsResult, stickersResult] =
         await Promise.allSettled([
           getDocs(collection(db, COLLECTIONS.users)),
           getJson('/api/users/admin/engagement'),
@@ -430,7 +428,6 @@ export default function AdminPanelPage() {
           getJson('/api/reports?limit=1&status=pending'),
           getJson('/api/suggestions?limit=1&status=pending'),
           getDocs(query(collection(db, 'announcements'), limit(100))),
-          getDocs(query(collection(db, 'marketingSources'), limit(100))),
           getJson('/api/stickers/packs'),
           getJson('/api/stickers'),
         ]);
@@ -485,7 +482,6 @@ export default function AdminPanelPage() {
           hostels: totalFrom(hostelsResult),
           pastQuestions: totalFrom(pastQuestionsResult),
           announcements: announcementsResult.status === 'fulfilled' ? announcementsResult.value.size : 0,
-          marketingSources: sourcesResult.status === 'fulfilled' ? sourcesResult.value.size : 0,
           stickerPacks: totalFrom(packsResult, true),
           stickers: totalFrom(stickersResult, true),
         },
@@ -602,8 +598,6 @@ export default function AdminPanelPage() {
         return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} engagementAvailable={userEngagementAvailable} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} />;
       case 'premium':
         return <UsersList colors={colors} users={users} setUsers={setUsers} loading={usersLoading} engagementAvailable={userEngagementAvailable} currentUid={user?.uid} notify={notify} askConfirm={askConfirm} premiumOnly />;
-      case 'mediaSources':
-        return <MarketingSourcesManager colors={colors} />;
       case 'support':
         return (
           <View style={pageStyles.supportCard}>
@@ -784,7 +778,6 @@ function AdminDashboard({ colors, overview, setActiveTab }) {
   ];
   const operations = [
     { label: 'Announcements', value: metrics.announcements, icon: 'newspaper-outline', target: null },
-    { label: 'Media sources', value: metrics.marketingSources, icon: 'megaphone-outline', target: 'mediaSources' },
     { label: 'Sticker packs', value: metrics.stickerPacks, icon: 'albums-outline', target: 'stickers' },
     { label: 'Stickers', value: metrics.stickers, icon: 'happy-outline', target: 'stickers' },
   ];
@@ -1462,19 +1455,22 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState(premiumOnly ? 'premium' : 'all');
+  const [partnerFilter, setPartnerFilter] = useState('');
   const [sortBy, setSortBy] = useState('latest');
   const [shown, setShown] = useState(USERS_PAGE_SIZE);
   const [syncingPremiumId, setSyncingPremiumId] = useState(null);
   const [grantingId, setGrantingId] = useState(null);
   const [remindingInactive, setRemindingInactive] = useState(false);
 
-  const sourceOf = (u) => `${u.heardFrom || ''} ${u.heardFromOther || ''}`.trim();
+  const partnerOf = (u) => String(u.referralOrganization || '').trim();
+  const referralCodeOf = (u) => String(u.referralCode || '').trim();
+  const partnerOptions = useMemo(() => Array.from(new Set(users.map(partnerOf).filter(Boolean))).sort((a, b) => a.localeCompare(b)), [users]);
 
   const counts = useMemo(() => {
     const c = { all: users.length, premium: 0, referrals: 0, blocked: 0, admins: 0, new: 0, unverified: 0, inactive: 0, inactive30: 0, reminderEligible: 0 };
     users.forEach((u) => {
       if (isPremiumActive(u)) c.premium += 1;
-      if (sourceOf(u)) c.referrals += 1;
+      if (partnerOf(u) || referralCodeOf(u)) c.referrals += 1;
       if (u.blocked) c.blocked += 1;
       if (u.admin) c.admins += 1;
       const joined = signupDateOf(u);
@@ -1497,7 +1493,7 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
         (filter === 'blocked' && u.blocked) ||
         (filter === 'admins' && u.admin) ||
         (filter === 'premium' && isPremiumActive(u)) ||
-        (filter === 'referrals' && !!sourceOf(u)) ||
+        (filter === 'referrals' && (!!partnerOf(u) || !!referralCodeOf(u))) ||
         (filter === 'unverified' && u.authUserExists && !u.authDisabled && u.hasEmail && u.emailVerified === false) ||
         (filter === 'inactive30' && isInactiveFor30Days(u)) ||
         (filter === 'new' && (() => {
@@ -1505,8 +1501,9 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
           return joined && Date.now() - joined.getTime() <= NEW_SIGNUP_WINDOW_DAYS * 86400000;
         })());
       if (!matchesFilter) return false;
+      if (partnerFilter && partnerOf(u) !== partnerFilter) return false;
       if (!term) return true;
-      return [u.username, u.email, u.school, u.department, sourceOf(u)].filter(Boolean).join(' ').toLowerCase().includes(term);
+      return [u.username, u.email, u.school, u.department, partnerOf(u), referralCodeOf(u)].filter(Boolean).join(' ').toLowerCase().includes(term);
     });
     return next.sort((a, b) => {
       if (sortBy === 'alphabetical' || sortBy === 'reverseAlphabetical') {
@@ -1518,11 +1515,11 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
       const right = signupDateOf(b)?.getTime() || 0;
       return sortBy === 'oldest' ? left - right : right - left;
     });
-  }, [users, search, filter, sortBy]);
+  }, [users, search, filter, partnerFilter, sortBy]);
 
   useEffect(() => {
     setShown(USERS_PAGE_SIZE);
-  }, [search, filter, sortBy]);
+  }, [search, filter, partnerFilter, sortBy]);
 
   const initialsOf = (u) => {
     const name = u.username || u.email || 'S';
@@ -1652,7 +1649,7 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
         <View style={styles.statCard}><Text style={styles.statValue}>{loading ? '…' : users.length - counts.blocked}</Text><Text style={styles.statLabel}>Unblocked</Text></View>
         <View style={styles.statCard}><Text style={[styles.statValue, { color: t.danger }]}>{loading ? '…' : counts.blocked}</Text><Text style={styles.statLabel}>Blocked</Text></View>
         <View style={styles.statCard}><Text style={[styles.statValue, { color: t.brandText }]}>{loading ? '…' : counts.premium}</Text><Text style={styles.statLabel}>Premium</Text></View>
-        <View style={styles.statCard}><Text style={[styles.statValue, { color: t.warning }]}>{loading ? '…' : counts.referrals}</Text><Text style={styles.statLabel}>With source</Text></View>
+        <View style={styles.statCard}><Text style={[styles.statValue, { color: t.warning }]}>{loading ? '…' : counts.referrals}</Text><Text style={styles.statLabel}>Partner referrals</Text></View>
       </View>
 
       <View style={styles.searchWrap}>
@@ -1670,6 +1667,17 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
           <Chip key={key} label={label} count={counts[key]} active={filter === key} onPress={() => setFilter(key)} styles={styles} />
         ))}
       </View>
+      {partnerOptions.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          <Text style={styles.sortLabel}>Filter by partner</Text>
+          <View style={styles.filterRow}>
+            <Chip label="All partners" active={!partnerFilter} onPress={() => setPartnerFilter('')} styles={styles} />
+            {partnerOptions.map((partner) => (
+              <Chip key={partner} label={partner} active={partnerFilter === partner} onPress={() => setPartnerFilter(partner)} styles={styles} />
+            ))}
+          </View>
+        </View>
+      ) : null}
       {!premiumOnly && engagementAvailable ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: 12, borderRadius: 12, backgroundColor: t.surface2, borderWidth: 1, borderColor: t.border }}>
           <View style={{ flex: 1, minWidth: 180 }}>
@@ -1746,10 +1754,10 @@ function UsersList({ colors, users, setUsers, loading, engagementAvailable, prem
                         <Text style={{ color: t.textTer, fontSize: 10, fontWeight: '600' }}>{activityLabel(item)}</Text>
                       </View>
                     ) : null}
-                  {sourceOf(item) ? (
+                  {partnerOf(item) || referralCodeOf(item) ? (
                     <View style={styles.referralBadge}>
-                      <Ionicons name="megaphone-outline" size={10} color={t.brandText} />
-                      <Text style={styles.referralBadgeText} numberOfLines={1}>Heard from {item.heardFromOther || item.heardFrom}</Text>
+                      <Ionicons name="link-outline" size={10} color={t.brandText} />
+                      <Text style={styles.referralBadgeText} numberOfLines={1}>{partnerOf(item) || 'Partner referral'}{referralCodeOf(item) ? ` · ${referralCodeOf(item)}` : ''}</Text>
                     </View>
                   ) : null}
                   {item.blocked ? (
