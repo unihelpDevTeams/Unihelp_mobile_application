@@ -21,7 +21,7 @@ import * as Linking from 'expo-linking';
 import '@/global.css';
 import { AuthProvider, hasRequiredProfileDetails, useAuth } from '../context/AuthContext';
 import { parseDeepLink, readPendingDeepLink, clearPendingDeepLink, savePendingDeepLink } from '../utils/deepLink';
-import { captureInstallReferral, captureReferralLink } from '../src/shared/services/referrals';
+import { captureInstallReferral, captureReferralLink, submitPendingReferralAttribution } from '../src/shared/services/referrals';
 import { AIProvider } from '../src/shared/context/AIContext';
 import RoleGuard from '../components/RoleGuard';
 import { PushNotificationBootstrap } from '../hooks/usePushNotifications';
@@ -91,6 +91,16 @@ function AppContent() {
   useEffect(() => {
     captureInstallReferral().catch(() => {});
   }, []);
+
+  // Referral attribution normally runs immediately after signup. Retry once
+  // the authenticated profile is available so a temporary sync/network issue
+  // cannot prevent a valid new user from receiving the referral reward.
+  useEffect(() => {
+    if (!user?.uid || authLoading || profileSyncing || profile?._offline) return;
+    submitPendingReferralAttribution().catch((error) => {
+      console.warn('[Referral] Pending mobile attribution will remain available for retry:', error?.message || error);
+    });
+  }, [authLoading, profile?._offline, profileSyncing, user?.uid]);
 
   useEffect(() => {
     const handleUrl = async (url) => {
