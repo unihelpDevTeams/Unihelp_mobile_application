@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { auth } from '../../firebase/config';
 import { useTheme } from '../../src/shared/theme/ThemeContext';
 import { useThemeStyles } from '../../src/shared/theme/createStyles';
+import { requestBrandedVerificationEmail } from '../../src/shared/services/verification';
 
 export default function VerifyEmailScreen() {
   const router = useRouter();
@@ -65,7 +66,7 @@ export default function VerifyEmailScreen() {
     console.log("Email:", auth.currentUser.email);
     console.log("Verified:", auth.currentUser.emailVerified);
 
-    await sendEmailVerification(auth.currentUser);
+    await requestBrandedVerificationEmail(auth.currentUser);
 
     console.log("Verification email request sent");
     Alert.alert("Success", "Verification email sent.");

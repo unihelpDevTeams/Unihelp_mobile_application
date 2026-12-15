@@ -1210,8 +1210,9 @@ export default function UploadPage() {
     }
 
     if (field.type === 'select') {
-      const optionData = field.options.map((opt, i) => ({ id: `${field.key}-${i}`, name: opt, value: opt }));
-      const currentIndex = field.options.indexOf(form[field.key]);
+      const options = Array.isArray(field.options) ? field.options : [];
+      const optionData = options.map((opt, i) => ({ id: `${field.key}-${i}`, name: opt, value: opt }));
+      const currentIndex = options.indexOf(form[field.key]);
       const selectValue = currentIndex >= 0 ? `${field.key}-${currentIndex}` : '';
       return (
         <FieldWrap key={field.key} {...wrapProps}>
@@ -1229,6 +1230,7 @@ export default function UploadPage() {
     }
 
     if (field.type === 'chips') {
+      const options = Array.isArray(field.options) ? field.options : [];
       const selected = String(form[field.key] || '')
         .split(',')
         .map((v) => v.trim())
@@ -1236,7 +1238,7 @@ export default function UploadPage() {
       return (
         <FieldWrap key={field.key} {...wrapProps} counter={selected.length ? `${selected.length} selected` : ''}>
           <View style={styles.chipsWrap}>
-            {field.options.map((option) => {
+            {options.map((option) => {
               const isSelected = selected.includes(option);
               return (
                 <Pressable

@@ -56,6 +56,8 @@ import {
   clearConversationForUser,
   deleteConversationForUser,
   toggleDirectMessageReaction,
+  pinChatMessage,
+  unpinChatMessage,
 } from '../../src/shared/services/community';
 import {
   RELATIONSHIP,
@@ -2940,6 +2942,21 @@ function ConversationScreen({ conversationId }) {
     closeSheet();
   };
 
+  const togglePinFromSheet = async () => {
+    const target = activeMessage;
+    if (!target || !conversationId || isLocalId(target.id) || target.status === 'sending') return;
+    closeSheet();
+    setMessages((current) => current.map((entry) => entry.id === target.id ? { ...entry, pinned: !target.pinned } : entry));
+    try {
+      if (target.pinned) await unpinChatMessage(conversationId, target.id);
+      else await pinChatMessage(conversationId, target.id);
+      showToast(target.pinned ? 'Message unpinned' : 'Message pinned');
+    } catch (error) {
+      setMessages((current) => current.map((entry) => entry.id === target.id ? { ...entry, pinned: target.pinned } : entry));
+      showAlertDialog('Pin failed', error?.message || 'Unable to update pinned message.');
+    }
+  };
+
   const handleCopyFromSheet = async () => {
     const value = textOf(activeMessage);
     if (value) {
@@ -3721,6 +3738,7 @@ function ConversationScreen({ conversationId }) {
             {!sending ? <SheetOption {...opt} icon="arrow-undo-outline" label="Reply" onPress={handleReplyFromSheet} /> : null}
             {textOf(m) ? <SheetOption {...opt} icon="copy-outline" label="Copy text" onPress={handleCopyFromSheet} /> : null}
             {!sending && !m.deleted ? <SheetOption {...opt} icon="arrow-redo-outline" label="Forward" onPress={() => openForwardSheet([m])} /> : null}
+            {!sending && !m.deleted && !isLocalId(m.id) ? <SheetOption {...opt} icon="pin-outline" label={m.pinned ? 'Unpin message' : 'Pin message'} onPress={togglePinFromSheet} /> : null}
             {editable && isText ? <SheetOption {...opt} icon="create-outline" label="Edit message" onPress={startEditingMessage} /> : null}
             {!sending && !m.deleted ? (
               <SheetOption {...opt} icon="checkbox-outline" label="Select" onPress={() => { setSelection([m.id], true); closeSheet(); }} />

@@ -32,6 +32,7 @@ export const VOICE_MESSAGE_DELETE_WINDOW_MS = 2 * 60 * 60 * 1000;
 export const GROUP_POST_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 const normalizeSearch = (value = '') => value.trim().toLowerCase();
+const parseUserSearch = (value = '') => normalizeSearch(value).replace(/^(school|department|level)\s*:\s*/, '').trim();
 
 const mapDocs = (snapshot) => snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 
@@ -52,7 +53,7 @@ const userSummary = (user, profile = {}) => ({
 });
 
 export const searchUsers = async (term, currentUid, pageSize = 12) => {
-  const value = normalizeSearch(term);
+  const value = parseUserSearch(term);
   if (value.length < 2) return [];
 
   const safeLimit = Math.max(1, Number(pageSize) || 12);
@@ -67,20 +68,27 @@ export const searchUsers = async (term, currentUid, pageSize = 12) => {
     // Non-fatal: fall back to Firestore
   }
 
-  // 2. Fallback to Firestore
+  // 2. Fallback to Firestore. Search the fields that have lower-case indexes
+  // independently, then merge them so a missing optional index never hides a
+  // valid match from another field.
   try {
-    const q = query(
+    const fields = ['usernameLower', 'displayNameLower', 'schoolLower', 'departmentLower', 'levelLower'];
+    const snapshots = await Promise.allSettled(fields.map((field) => getDocs(query(
       collection(db, 'users'),
-      where('usernameLower', '>=', value),
-      where('usernameLower', '<=', `${value}\uf8ff`),
-      orderBy('usernameLower'),
-      limit(safeLimit)
-    );
+      where(field, '>=', value),
+      where(field, '<=', `${value}\uf8ff`),
+      orderBy(field),
+      limit(safeLimit),
+    ))));
+    const students = new Map();
+    snapshots.forEach((result) => {
+      if (result.status !== 'fulfilled') return;
+      mapDocs(result.value).forEach((student) => {
+        if (student.id !== currentUid) students.set(student.id, student);
+      });
+    });
 
-    const snapshot = await getDocs(q);
-    return mapDocs(snapshot)
-      .filter((entry) => entry.id !== currentUid)
-      .map((student) => {
+    return [...students.values()].map((student) => {
         const studentName = (
           student.displayName
           || student.display_name
@@ -100,6 +108,11 @@ export const searchUsers = async (term, currentUid, pageSize = 12) => {
           avatar: student.avatar || student.photo || student.photoURL || '',
           photo: student.photo || student.avatar || student.photoURL || '',
         };
+      })
+      .sort((left, right) => {
+        const leftText = [left.name, left.username, left.school, left.department, left.level].map(normalizeSearch).join(' ');
+        const rightText = [right.name, right.username, right.school, right.department, right.level].map(normalizeSearch).join(' ');
+        return Number(rightText.startsWith(value)) - Number(leftText.startsWith(value));
       })
       .slice(0, safeLimit);
   } catch (error) {
@@ -825,6 +838,14 @@ export async function deleteDirectMessageForMe(conversationId, messageId) {
 export async function updateDirectMessage(conversationId, messageId, text, uid = auth.currentUser?.uid) {
   if (!conversationId || !messageId || !uid || !text?.trim()) throw new Error('Message text is required.');
   await patchJson(`/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`, { text: text.trim() });
+}
+
+export async function pinChatMessage(conversationId, messageId) {
+  return postJson(`/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/pin`, {});
+}
+
+export async function unpinChatMessage(conversationId, messageId) {
+  return deleteJson(`/api/chat/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/pin`);
 }
 
 /**

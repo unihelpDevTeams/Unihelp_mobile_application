@@ -17,6 +17,7 @@ import {
 import { auth, db } from '../../firebase/config';
 import { deleteProfileMedia, putJson, uploadFeatureMedia } from '../shared/services/backend';
 import { savePendingReferralCode, submitPendingReferralAttribution } from '../shared/services/referrals';
+import { requestBrandedVerificationEmail } from '../shared/services/verification';
 
 const MAX_IMAGE_BYTES = 30 * 1024 * 1024;
 const CLOUDINARY_HOST_PATTERN = /cloudinary\.com/i;
@@ -133,7 +134,7 @@ export async function createCompleteAccount(formData) {
 
   // Send verification email immediately upon account creation
   try {
-    await sendEmailVerification(credential.user);
+    await requestBrandedVerificationEmail(credential.user);
     console.log('[Signup] Verification email sent to:', email);
   } catch (verifyError) {
     console.warn('[Signup] Could not send initial verification email:', verifyError?.message);

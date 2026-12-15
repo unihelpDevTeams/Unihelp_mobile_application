@@ -40,6 +40,12 @@ const FILTERS = [
   { key: 'interest', label: 'Interests' },
 ];
 
+const SEARCH_PROMPTS = [
+  { label: 'School', value: 'school', icon: 'business-outline' },
+  { label: 'Department', value: 'department', icon: 'library-outline' },
+  { label: 'Level', value: 'level', icon: 'school-outline' },
+];
+
 const MISSING_PROFILE_HINT = {
   school: 'Add your school to your profile to filter by school.',
   department: 'Add your department to your profile to filter by department.',
@@ -752,6 +758,10 @@ export default function FindFriendsPage() {
 
   const clearSearch = useCallback(() => setSearch(''), []);
 
+  const applySearchPrompt = useCallback((label) => {
+    setSearch(`${label}: `);
+  }, []);
+
   /* ---- render ---- */
 
   const renderItem = useCallback(({ item }) => (
@@ -825,6 +835,16 @@ export default function FindFriendsPage() {
 
   return (
     <ScreenShell title="Find Friends" subtitle="Discover classmates and friends in other schools" showBack scrollable={false}>
+      <View style={styles.searchIntro}>
+        <View style={styles.searchIntroIcon}>
+          <Ionicons name="sparkles-outline" size={18} color={colors.brand} />
+        </View>
+        <View style={styles.searchIntroCopy}>
+          <Text style={styles.searchIntroTitle}>Find your people</Text>
+          <Text style={styles.searchIntroText}>Search by a name, school, department, or level.</Text>
+        </View>
+      </View>
+
       <View style={[styles.searchCard, searchFocused && styles.searchCardFocused]}>
         <Ionicons name="search" size={18} color={searchFocused ? colors.brand : colors.grey} />
         <TextInput
@@ -854,6 +874,26 @@ export default function FindFriendsPage() {
           </Pressable>
         ) : null}
       </View>
+
+      {!isSearching ? (
+        <View style={styles.promptRow}>
+          <Text style={styles.promptLabel}>Try a quick search</Text>
+          <View style={styles.promptChips}>
+            {SEARCH_PROMPTS.map((prompt) => (
+              <Pressable
+                key={prompt.value}
+                style={({ pressed }) => [styles.promptChip, pressed && styles.btnPressed]}
+                onPress={() => applySearchPrompt(prompt.label)}
+                accessibilityRole="button"
+                accessibilityLabel={`Search by ${prompt.label}`}
+              >
+                <Ionicons name={prompt.icon} size={14} color={colors.brand} />
+                <Text style={styles.promptChipText}>{prompt.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
 
       <FlatList
         horizontal
@@ -966,7 +1006,7 @@ export default function FindFriendsPage() {
 
 const createStyles = (c, s, r) => ({
   searchCard: {
-    minHeight: 46,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     gap: s.sm,
@@ -975,7 +1015,8 @@ const createStyles = (c, s, r) => ({
     borderWidth: 1.5,
     borderColor: 'transparent',
     paddingHorizontal: s.md,
-    marginBottom: s.md,
+    marginBottom: s.sm,
+    ...shadows.card,
   },
   searchCardFocused: {
     backgroundColor: c.card,
@@ -986,6 +1027,60 @@ const createStyles = (c, s, r) => ({
     color: c.ink,
     fontSize: 14,
     paddingVertical: 10,
+  },
+  searchIntro: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s.sm,
+    marginBottom: s.sm,
+  },
+  searchIntroIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.brandLight,
+  },
+  searchIntroCopy: { flex: 1 },
+  searchIntroTitle: {
+    color: c.ink,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  searchIntroText: {
+    color: c.grey,
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  promptRow: {
+    marginBottom: s.md,
+  },
+  promptLabel: {
+    color: c.grey,
+    fontSize: 11,
+    fontWeight: '800',
+    marginBottom: 7,
+  },
+  promptChips: {
+    flexDirection: 'row',
+    gap: s.sm,
+  },
+  promptChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: r.full,
+    borderWidth: 1,
+    borderColor: c.brandBorder,
+    backgroundColor: c.brandLight,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  promptChipText: {
+    color: c.brandText,
+    fontSize: 11,
+    fontWeight: '800',
   },
   clearButton: {
     alignItems: 'center',

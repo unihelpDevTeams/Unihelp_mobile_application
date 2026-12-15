@@ -251,7 +251,7 @@ module.exports = {
 
     plugins: [
       "expo-router",
-
+      "expo-status-bar",
       "expo-sharing",
 
       "expo-font",
