@@ -323,7 +323,7 @@ function PostImage({ uri, onPress, burst, styles }) {
   );
 }
 
-function PostVideo({ uri, styles, isVisible }) {
+function PostVideo({ uri, styles, isVisible, liked, likes, commentsCount, onLike, onComment, onShare, disabled }) {
   const player = useVideoPlayer(uri, (instance) => { instance.loop = true; });
   const { videoTrack } = useEvent(player, 'videoTrackChange', { videoTrack: player.videoTrack });
   const width = Number(videoTrack?.size?.width || 0);
@@ -332,7 +332,25 @@ function PostVideo({ uri, styles, isVisible }) {
   useEffect(() => {
     if (!isVisible) player.pause();
   }, [isVisible, player]);
-  return <View style={[styles.videoWrap, { aspectRatio }]}><VideoView player={player} style={styles.video} contentFit="contain" nativeControls /></View>;
+  return (
+    <View style={[styles.videoWrap, { aspectRatio }]}>
+      <VideoView player={player} style={styles.video} contentFit="contain" nativeControls />
+      <View style={styles.videoSocialRail}>
+        <Pressable style={styles.videoSocialButton} onPress={onLike} disabled={disabled} accessibilityRole="button" accessibilityLabel={liked ? 'Unlike video' : 'Like video'}>
+          <Ionicons name={liked ? 'heart' : 'heart-outline'} size={31} color={liked ? '#FF4668' : '#FFFFFF'} />
+          <Text style={styles.videoSocialCount}>{formatCount(likes)}</Text>
+        </Pressable>
+        <Pressable style={styles.videoSocialButton} onPress={onComment} disabled={disabled} accessibilityRole="button" accessibilityLabel="Comment on video">
+          <Ionicons name="chatbubble-ellipses-outline" size={29} color="#FFFFFF" />
+          <Text style={styles.videoSocialCount}>{formatCount(commentsCount)}</Text>
+        </Pressable>
+        <Pressable style={styles.videoSocialButton} onPress={onShare} disabled={disabled} accessibilityRole="button" accessibilityLabel="Share video">
+          <Ionicons name="paper-plane-outline" size={29} color="#FFFFFF" />
+          <Text style={styles.videoSocialCount}>Share</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
 }
 
 function VideoEditor({ uri, edit, onChange, styles, colors }) {
@@ -380,13 +398,18 @@ function VideoEditor({ uri, edit, onChange, styles, colors }) {
           <Ionicons name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
         </Pressable>
       </View>
-      <View style={styles.timelineHeader}><Text style={styles.videoEditHint}>Drag the handles to cut the video</Text><Text style={styles.videoEditHint}>{Math.max(0, trimEnd - edit.trimStart).toFixed(1)}s</Text></View>
+      <View style={styles.timelineHeader}>
+        <View><Text style={styles.timelineTitle}>Trim your video</Text><Text style={styles.videoEditHint}>Drag either handle to choose the best moment</Text></View>
+        <View style={styles.timelineDuration}><Ionicons name="time-outline" size={13} color={colors.brandText} /><Text style={styles.timelineDurationText}>{Math.max(0, trimEnd - edit.trimStart).toFixed(1)}s</Text></View>
+      </View>
+      <View style={styles.timelineFrame}>
       <View style={styles.timeline} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <View style={styles.timelineTrack} />
         <View style={[styles.timelineSelection, { left, width: Math.max(0, right - left) }]} />
         <View style={[styles.timelinePlayhead, { left: playhead }]} />
         <View {...leftResponder.panHandlers} style={[styles.timelineHandle, { left: left - 10 }]}><View style={styles.timelineHandleBar} /></View>
         <View {...rightResponder.panHandlers} style={[styles.timelineHandle, { left: right - 10 }]}><View style={styles.timelineHandleBar} /></View>
+      </View>
       </View>
     </View>
   );
@@ -404,6 +427,8 @@ const PostCard = React.memo(function PostCard({
 
   const isColored = item.type === 'colored';
   const pending = Boolean(item.pending);
+  const uploadProgress = Math.max(0, Math.min(100, Number(item.uploadProgress) || 0));
+  const uploadStatus = item.uploadStatus || (pending ? 'Preparing your post…' : '');
   const text = String(item.content || '');
   const cbtResult = decodeCbtResultPost(text);
   const isLong = text.length > 280 || text.split('\n').length > 6;
@@ -452,7 +477,7 @@ const PostCard = React.memo(function PostCard({
             {item.authorPremium ? <Ionicons name="checkmark-circle" size={14} color={colors.brand} style={{ marginLeft: 4 }} /> : null}
           </View>
           <View style={styles.authorRow}>
-            <Text style={styles.time}>{pending ? 'Posting…' : timeAgo(item.createdAt)}</Text>
+            <Text style={styles.time}>{pending ? uploadStatus : timeAgo(item.createdAt)}</Text>
             {item.audience && AUDIENCE_ICON[item.audience] ? (
               <>
                 <Text style={styles.time}>{'  ·  '}</Text>
@@ -499,6 +524,20 @@ const PostCard = React.memo(function PostCard({
 
       {cbtResult ? <View style={styles.cardPad}><CBTResultShareCard result={cbtResult} /></View> : null}
 
+      {pending ? (
+        <View style={styles.uploadStatusCard}>
+          <View style={styles.uploadStatusTop}>
+            <View style={styles.uploadStatusLabel}>
+              <Ionicons name={uploadProgress >= 100 ? 'checkmark-circle-outline' : 'cloud-upload-outline'} size={17} color={colors.brand} />
+              <Text style={styles.uploadStatusText}>{uploadStatus}</Text>
+            </View>
+            <Text style={styles.uploadPercent}>{uploadProgress}%</Text>
+          </View>
+          <View style={styles.uploadProgressTrack}><View style={[styles.uploadProgressFill, { width: `${uploadProgress}%` }]} /></View>
+          <Text style={styles.uploadStatusHint}>{uploadProgress < 100 ? 'You can keep browsing while this finishes.' : 'Finishing up your post…'}</Text>
+        </View>
+      ) : null}
+
       {isColored && !cbtResult ? (
         <View style={[styles.colored, { backgroundColor: PRESET_COLORS[item.backgroundPreset] || PRESET_COLORS.indigo }]}>
           <Text style={styles.coloredText}>{renderFeedText(text, styles.coloredLink, onOpenLink)}</Text>
@@ -518,7 +557,7 @@ const PostCard = React.memo(function PostCard({
             <Ionicons name="play-circle-outline" size={46} color="#FFFFFF" />
             <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700' }}>Video post</Text>
           </View>
-        ) : <PostVideo uri={item.imageUrl} styles={styles} isVisible={isVisible} />
+        ) : <PostVideo uri={item.imageUrl} styles={styles} isVisible={isVisible} liked={liked} likes={likes} commentsCount={commentsCount} onLike={() => onLike(item)} onComment={() => onComment(item)} onShare={() => onShare(item)} disabled={pending} />
       ) : null}
 
       {tags.length ? (
@@ -1006,12 +1045,16 @@ export default function NewsFeedPage() {
     editorOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 16 },
     editorOverlayText: { color: '#FFFFFF', fontSize: 24, fontWeight: '900', textAlign: 'center', textShadowColor: '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 4 },
     editorPlayButton: { position: 'absolute', alignSelf: 'center', top: '45%', width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.58)' },
-    timelineHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    timeline: { height: 38, marginTop: 7, position: 'relative', justifyContent: 'center' },
+    timelineHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 14, paddingHorizontal: 4 },
+    timelineTitle: { color: c.textPrimary, fontSize: 13, fontWeight: '900' },
+    timelineDuration: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderRadius: r.full, backgroundColor: c.brandLight },
+    timelineDurationText: { color: c.brandText, fontSize: 12, fontWeight: '900' },
+    timelineFrame: { marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: r.lg, backgroundColor: c.surfacePrimary, borderWidth: 1, borderColor: c.borderDefault },
+    timeline: { height: 44, position: 'relative', justifyContent: 'center' },
     timelineTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: c.borderDefault },
     timelineSelection: { position: 'absolute', height: 8, borderRadius: 4, backgroundColor: c.brand },
     timelinePlayhead: { position: 'absolute', top: 8, bottom: 8, width: 2, backgroundColor: '#FFFFFF' },
-    timelineHandle: { position: 'absolute', top: 4, width: 20, height: 30, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand },
+    timelineHandle: { position: 'absolute', top: 2, width: 28, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand, shadowColor: c.brand, shadowOpacity: 0.25, shadowRadius: 5, elevation: 2 },
     timelineHandleBar: { width: 3, height: 16, borderRadius: 2, backgroundColor: c.onBrand },
     removeImageButton: { position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15,23,42,0.65)' },
     composerToolbar: {
@@ -1030,11 +1073,22 @@ export default function NewsFeedPage() {
     toolTextActive: { color: c.brandText },
     videoWrap: { width: '100%', backgroundColor: '#000000' },
     video: { flex: 1 },
+    videoSocialRail: { position: 'absolute', right: 12, bottom: 18, alignItems: 'center', gap: 16 },
+    videoSocialButton: { minWidth: 48, alignItems: 'center', gap: 3, paddingVertical: 3, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.24)' },
+    videoSocialCount: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', textShadowColor: '#000000', textShadowRadius: 3 },
     charCount: { marginLeft: 'auto', color: c.textTertiary, fontSize: 12, fontWeight: '700' },
 
     // Post cards: full-width white sections, grey gap between them
     card: { backgroundColor: c.card, marginTop: 8, paddingTop: s.md },
     cardPad: { paddingHorizontal: s.lg },
+    uploadStatusCard: { marginHorizontal: s.lg, marginTop: 10, padding: 12, borderRadius: r.lg, backgroundColor: c.brandLight, borderWidth: 1, borderColor: c.brandBorder },
+    uploadStatusTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    uploadStatusLabel: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 },
+    uploadStatusText: { color: c.brandText, fontSize: 12, fontWeight: '800' },
+    uploadPercent: { color: c.brandText, fontSize: 12, fontWeight: '900' },
+    uploadProgressTrack: { height: 7, marginTop: 9, borderRadius: 4, overflow: 'hidden', backgroundColor: c.card },
+    uploadProgressFill: { height: '100%', borderRadius: 4, backgroundColor: c.brand },
+    uploadStatusHint: { marginTop: 7, color: c.textSecondary, fontSize: 11, fontWeight: '600' },
     skeletonCard: { backgroundColor: c.card, marginTop: 8, padding: s.lg },
     skeletonLine: { height: 12, borderRadius: 6, backgroundColor: c.surfacePrimary },
     skeletonBlock: { height: 140, borderRadius: r.xl, backgroundColor: c.surfacePrimary, marginTop: 12 },
@@ -1569,6 +1623,10 @@ export default function NewsFeedPage() {
   // is removed and the draft is restored so nothing is lost.
   const createPost = async () => {
     if (posting || (!content.trim() && !selectedImage) || (['image', 'video'].includes(postType) && !selectedImage)) return;
+    if (['image', 'video'].includes(postType) && !selectedImage?.uri) {
+      Alert.alert('Media missing', 'Please choose the photo or video again before posting.');
+      return;
+    }
     if (postType === 'video' && !isPremiumActive(profile)) {
       Alert.alert('Premium feature', 'Video posts are available to Premium users.');
       return;
@@ -1618,6 +1676,8 @@ export default function NewsFeedPage() {
       likesCount: 0,
       commentsCount: 0,
       viewsCount: 0,
+      uploadProgress: 0,
+      uploadStatus: 'Preparing your post…',
     };
     setItems((cur) => [pendingPost, ...cur]);
     scrollToTop();
@@ -1625,14 +1685,24 @@ export default function NewsFeedPage() {
     try {
       let image = null;
       if (['image', 'video'].includes(draft.postType)) {
-        image = await uploadFeatureMedia({ ...draft.selectedImage, type: draft.selectedImage.mimeType || (draft.postType === 'video' ? 'video/mp4' : 'image/jpeg') }, { feature: 'feed', resourceType: draft.postType, videoEdit: draft.postType === 'video' ? draft.videoEdit : null });
+        setItems((cur) => cur.map((p) => p.id === tempId ? { ...p, uploadStatus: 'Uploading media…' } : p));
+        image = await uploadFeatureMedia(
+          { ...draft.selectedImage, type: draft.selectedImage.mimeType || draft.selectedImage.type || (draft.postType === 'video' ? 'video/mp4' : 'image/jpeg') },
+          {
+            feature: 'feed',
+            resourceType: draft.postType,
+            videoEdit: draft.postType === 'video' ? draft.videoEdit : null,
+            onProgress: (percent) => setItems((cur) => cur.map((p) => p.id === tempId ? { ...p, uploadProgress: Math.round(percent), uploadStatus: percent >= 100 ? 'Publishing post…' : 'Uploading media…' } : p)),
+          },
+        );
       }
+      setItems((cur) => cur.map((p) => p.id === tempId ? { ...p, uploadProgress: 100, uploadStatus: 'Publishing post…' } : p));
       const response = await postJson('/api/feed/posts', {
         type: draft.postType,
         content: draft.content,
         audience: draft.postAudience,
         backgroundPreset: draft.postType === 'colored' ? draft.backgroundPreset : undefined,
-        imageUrl: image?.url || image?.secure_url,
+        imageUrl: image?.url || image?.secure_url || image?.data?.url || image?.data?.secure_url,
         cloudinaryPublicId: image?.publicId || image?.public_id,
       });
       success();
