@@ -121,6 +121,16 @@ const seededRandom = (seed) => {
   };
 };
 
+// Unbiased in-place Fisher-Yates shuffle on a copy; never mutates API data.
+const shuffledSlice = (rows, limit = 8) => {
+  const result = Array.isArray(rows) ? [...rows] : [];
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result.slice(0, limit);
+};
+
 const getPostHashtags = (item) => item.tags?.length
   ? item.tags
   : [...new Set((item.content || '').match(/#[a-zA-Z0-9_]{1,40}/g) || [])].map((tag) => tag.toLowerCase());
@@ -358,6 +368,8 @@ function VideoEditor({ uri, edit, onChange, styles, colors }) {
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const { currentTime = 0 } = useEvent(player, 'timeUpdate', { currentTime: player.currentTime });
   const duration = Number(player.duration || 0);
+  // Keep the minimum clip length valid for very short source videos too.
+  const minimumClipLength = duration > 0 ? Math.min(0.2, duration) : 0.2;
   const [trackWidth, setTrackWidth] = useState(0);
   const trimEnd = edit.trimEnd > 0 ? Math.min(edit.trimEnd, duration || edit.trimEnd) : duration;
   const cropRatio = edit.crop === 'portrait' ? 9 / 16 : edit.crop === 'square' ? 1 : 16 / 9;
@@ -370,22 +382,44 @@ function VideoEditor({ uri, edit, onChange, styles, colors }) {
     if (duration > 0 && trimEnd > edit.trimStart && currentTime >= trimEnd) player.currentTime = edit.trimStart;
   }, [currentTime, duration, edit.trimStart, trimEnd, player]);
 
-  const moveHandle = (side, dx) => {
-    if (!trackWidth || !duration) return;
-    const next = Math.max(0, Math.min(duration, (side === 'start' ? edit.trimStart : trimEnd) + (dx / trackWidth) * duration));
-    if (side === 'start') onChange({ trimStart: Math.min(next, trimEnd - 0.2) });
-    else onChange({ trimEnd: Math.max(next, edit.trimStart + 0.2) });
+  // Keep the latest trim values and callback available without recreating a
+  // responder during an active drag. PanResponder's dx is cumulative from the
+  // gesture start, so each move must be based on the value captured on grant.
+  const trimValuesRef = useRef({ start: edit.trimStart, end: trimEnd });
+  const onChangeRef = useRef(onChange);
+  trimValuesRef.current = { start: edit.trimStart, end: trimEnd };
+  onChangeRef.current = onChange;
+
+  const makeHandle = (side) => {
+    const gestureStartRef = { current: 0 };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        gestureStartRef.current = side === 'start' ? trimValuesRef.current.start : trimValuesRef.current.end;
+      },
+      onPanResponderMove: (_, gesture) => {
+        if (!trackWidth || !duration) return;
+        const latest = trimValuesRef.current;
+        const next = Math.max(0, Math.min(duration, gestureStartRef.current + (gesture.dx / trackWidth) * duration));
+        if (side === 'start') {
+          onChangeRef.current({ trimStart: Math.max(0, Math.min(next, latest.end - minimumClipLength)) });
+        } else {
+          onChangeRef.current({ trimEnd: Math.min(duration, Math.max(next, latest.start + minimumClipLength)) });
+        }
+      },
+    });
   };
-  const makeHandle = (side) => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onPanResponderMove: (_, gesture) => moveHandle(side, gesture.dx),
-  });
-  const leftResponder = useMemo(() => makeHandle('start'), [trackWidth, duration, edit.trimStart, trimEnd]);
-  const rightResponder = useMemo(() => makeHandle('end'), [trackWidth, duration, edit.trimStart, trimEnd]);
+  const leftResponder = useMemo(() => makeHandle('start'), [trackWidth, duration, minimumClipLength]);
+  const rightResponder = useMemo(() => makeHandle('end'), [trackWidth, duration, minimumClipLength]);
   const left = duration ? (edit.trimStart / duration) * trackWidth : 0;
   const right = duration ? (trimEnd / duration) * trackWidth : trackWidth;
   const playhead = duration ? (Math.min(currentTime, duration) / duration) * trackWidth : 0;
   const playing = status === 'readyToPlay' && player.playing;
+  const formatTime = (value) => {
+    const seconds = Math.max(0, Number(value) || 0);
+    return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+  };
 
   return (
     <View>
@@ -399,17 +433,24 @@ function VideoEditor({ uri, edit, onChange, styles, colors }) {
         </Pressable>
       </View>
       <View style={styles.timelineHeader}>
-        <View><Text style={styles.timelineTitle}>Trim your video</Text><Text style={styles.videoEditHint}>Drag either handle to choose the best moment</Text></View>
-        <View style={styles.timelineDuration}><Ionicons name="time-outline" size={13} color={colors.brandText} /><Text style={styles.timelineDurationText}>{Math.max(0, trimEnd - edit.trimStart).toFixed(1)}s</Text></View>
+        <View style={styles.timelineHeaderCopy}>
+          <Text style={styles.timelineTitle}>Choose your clip</Text>
+          <Text style={styles.videoEditHint}>Drag the handles to set the start and end</Text>
+        </View>
+        <View style={styles.timelineDuration}><Ionicons name="time-outline" size={13} color={colors.brandText} /><Text style={styles.timelineDurationText}>{formatTime(trimEnd - edit.trimStart)}</Text></View>
       </View>
       <View style={styles.timelineFrame}>
-      <View style={styles.timeline} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
-        <View style={styles.timelineTrack} />
-        <View style={[styles.timelineSelection, { left, width: Math.max(0, right - left) }]} />
-        <View style={[styles.timelinePlayhead, { left: playhead }]} />
-        <View {...leftResponder.panHandlers} style={[styles.timelineHandle, { left: left - 10 }]}><View style={styles.timelineHandleBar} /></View>
-        <View {...rightResponder.panHandlers} style={[styles.timelineHandle, { left: right - 10 }]}><View style={styles.timelineHandleBar} /></View>
-      </View>
+        <View style={styles.timeline} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
+          <View style={styles.timelineTrack} />
+          <View style={[styles.timelineSelection, { left, width: Math.max(0, right - left) }]} />
+          <View style={[styles.timelinePlayhead, { left: playhead }]} />
+          <View {...leftResponder.panHandlers} hitSlop={10} style={[styles.timelineHandle, { left: left - 18 }]} accessibilityRole="adjustable" accessibilityLabel={`Trim start at ${formatTime(edit.trimStart)}`}><View style={styles.timelineHandleBar} /></View>
+          <View {...rightResponder.panHandlers} hitSlop={10} style={[styles.timelineHandle, { left: right - 18 }]} accessibilityRole="adjustable" accessibilityLabel={`Trim end at ${formatTime(trimEnd)}`}><View style={styles.timelineHandleBar} /></View>
+        </View>
+        <View style={styles.timelineTimes}>
+          <Text style={styles.timelineTime}>{formatTime(edit.trimStart)}</Text>
+          <Text style={styles.timelineTime}>{formatTime(trimEnd)} / {formatTime(duration)}</Text>
+        </View>
       </View>
     </View>
   );
@@ -592,37 +633,39 @@ const PostCard = React.memo(function PostCard({
         </View>
       ) : <View style={{ height: 10 }} />}
 
-      <View style={styles.actionRow}>
-        <ActionButton
-          styles={styles}
-          icon={liked ? 'thumbs-up' : 'thumbs-up-outline'}
-          label="Like"
-          active={liked}
-          color={colors.textSecondary}
-          activeColor={colors.brand}
-          disabled={pending}
-          onPress={() => onLike(item)}
-          accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
-        />
-        <ActionButton
-          styles={styles}
-          icon="chatbubble-outline"
-          label="Comment"
-          color={colors.textSecondary}
-          disabled={pending}
-          onPress={() => onComment(item)}
-          accessibilityLabel="Open comments"
-        />
-        <ActionButton
-          styles={styles}
-          icon="arrow-redo-outline"
-          label="Share"
-          color={colors.textSecondary}
-          disabled={pending}
-          onPress={() => onShare(item)}
-          accessibilityLabel="Share post"
-        />
-      </View>
+      {item.type !== 'video' ? (
+        <View style={styles.actionRow}>
+          <ActionButton
+            styles={styles}
+            icon={liked ? 'thumbs-up' : 'thumbs-up-outline'}
+            label="Like"
+            active={liked}
+            color={colors.textSecondary}
+            activeColor={colors.brand}
+            disabled={pending}
+            onPress={() => onLike(item)}
+            accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+          />
+          <ActionButton
+            styles={styles}
+            icon="chatbubble-outline"
+            label="Comment"
+            color={colors.textSecondary}
+            disabled={pending}
+            onPress={() => onComment(item)}
+            accessibilityLabel="Open comments"
+          />
+          <ActionButton
+            styles={styles}
+            icon="arrow-redo-outline"
+            label="Share"
+            color={colors.textSecondary}
+            disabled={pending}
+            onPress={() => onShare(item)}
+            accessibilityLabel="Share post"
+          />
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -1045,17 +1088,20 @@ export default function NewsFeedPage() {
     editorOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 16 },
     editorOverlayText: { color: '#FFFFFF', fontSize: 24, fontWeight: '900', textAlign: 'center', textShadowColor: '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 4 },
     editorPlayButton: { position: 'absolute', alignSelf: 'center', top: '45%', width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.58)' },
-    timelineHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 14, paddingHorizontal: 4 },
+    timelineHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 18, paddingHorizontal: 4 },
+    timelineHeaderCopy: { flex: 1 },
     timelineTitle: { color: c.textPrimary, fontSize: 13, fontWeight: '900' },
     timelineDuration: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 6, borderRadius: r.full, backgroundColor: c.brandLight },
     timelineDurationText: { color: c.brandText, fontSize: 12, fontWeight: '900' },
-    timelineFrame: { marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: r.lg, backgroundColor: c.surfacePrimary, borderWidth: 1, borderColor: c.borderDefault },
-    timeline: { height: 44, position: 'relative', justifyContent: 'center' },
+    timelineFrame: { marginTop: 14, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 11, borderRadius: r.xl, backgroundColor: c.surfacePrimary, borderWidth: 1, borderColor: c.borderDefault },
+    timeline: { height: 54, position: 'relative', justifyContent: 'center' },
     timelineTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: c.borderDefault },
-    timelineSelection: { position: 'absolute', height: 8, borderRadius: 4, backgroundColor: c.brand },
-    timelinePlayhead: { position: 'absolute', top: 8, bottom: 8, width: 2, backgroundColor: '#FFFFFF' },
-    timelineHandle: { position: 'absolute', top: 2, width: 28, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand, shadowColor: c.brand, shadowOpacity: 0.25, shadowRadius: 5, elevation: 2 },
-    timelineHandleBar: { width: 3, height: 16, borderRadius: 2, backgroundColor: c.onBrand },
+    timelineSelection: { position: 'absolute', height: 12, borderRadius: 6, backgroundColor: c.brand },
+    timelinePlayhead: { position: 'absolute', top: 7, bottom: 7, width: 2, backgroundColor: '#FFFFFF' },
+    timelineHandle: { position: 'absolute', top: 0, width: 36, height: 54, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand, shadowColor: c.brand, shadowOpacity: 0.28, shadowRadius: 7, elevation: 3 },
+    timelineHandleBar: { width: 4, height: 22, borderRadius: 2, backgroundColor: c.onBrand },
+    timelineTimes: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+    timelineTime: { color: c.textTertiary, fontSize: 11, fontWeight: '800', fontVariant: ['tabular-nums'] },
     removeImageButton: { position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(15,23,42,0.65)' },
     composerToolbar: {
       flexDirection: 'row',
@@ -1366,8 +1412,7 @@ export default function NewsFeedPage() {
         fetchStudentListings().catch(() => []),
       ]);
       if (!active) return;
-      const mix = (rows) => [...(Array.isArray(rows) ? rows : [])].sort(() => Math.random() - 0.5).slice(0, 8);
-      setHomeDiscovery({ friends: mix(friends), products: mix(products) });
+      setHomeDiscovery({ friends: shuffledSlice(friends), products: shuffledSlice(products) });
     };
     loadHomeDiscovery();
     return () => { active = false; };

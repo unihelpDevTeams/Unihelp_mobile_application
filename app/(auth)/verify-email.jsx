@@ -75,7 +75,10 @@ export default function VerifyEmailScreen() {
     console.log("Code:", error.code);
     console.log("Message:", error.message);
 
-    Alert.alert(error.code || "Error", error.message);
+    const message = error.status === 429
+      ? 'A verification email was already sent recently. Please wait about a minute before requesting another one, then check your inbox and spam folder.'
+      : error.message || 'Unable to send the verification email. Please try again.';
+    Alert.alert(error.status === 429 ? 'Please wait' : 'Could not send email', message);
   } finally {
     setResending(false);
   }
